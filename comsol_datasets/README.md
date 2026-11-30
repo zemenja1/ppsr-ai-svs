@@ -125,6 +125,9 @@ data/
     ribbon_wall_width_comsol.*  relaxed domain walls for 3 anisotropies x 3 exchange constants
     ribbon_switching_comsol.*   field held for 20 ns: rotation vs wall propagation
     prism_loop_w<w>nm.csv, prism_snap_w40nm.npz, prism_states.csv, prism_state_*.npz   prisms of growing size
+  dielectrics/                  COMSOL datasets of the dielectrics notebook (capacitor and ferroelectric actuator)
+    cap_uniform.csv, cap_debye.csv, cap_layers.csv, cap_void.csv   capacitor admittance spectra, losses, fields
+    fe_cases.csv, fe_loops.npz  Jiles-Atherton hysteresis loops of a PZT disc
 scripts/                        generators, job queue, parser (see "Regenerating the data")
 devsim/                         DEVSIM model of the bipolar transistor with self-heating (reference data)
 logs/comsol_job_logs.tar.gz     raw COMSOL job logs + Latin hypercube samples of this run (progress, memory, clock-time and machine lines removed; run directory shown as `<RUN>`; `runner.log` times relative to the start)
@@ -475,6 +478,46 @@ J_c0 = 2.63 MA/cm².
 Results: the disc switches (first <m_z> > 0) after 1.9 / 2.9 / 7.0 ns at f = 4 / 3 / 2 and not within 15 ns at f = 1.5
 (macrospin: 1.7 / 2.4 / 4.6 / 8.4 ns); the end of the reversal proceeds by a domain nucleated at the edge. Computed by
 `scripts/magnetism/stt_disc_magnumnp.py` (5–25 min per run).
+
+### Dielectrics notebook: disc capacitor and ferroelectric actuator (AC/DC Module)
+Reference data for `notebooks/05_dielectrics.ipynb`, folder `data/dielectrics/`, computed with two models of the COMSOL
+Application Library (COMSOL Multiphysics 6.3, AC/DC Module), modified in batch by `scripts/dielectrics/gen_capacitor.py`
+and `gen_ferro.py`; `convert_dielectrics.py` builds the files from the batch logs. The models themselves are not part
+of this repository.
+
+**Capacitor** (*Frequency Domain Modeling of a Capacitor*, `capacitor_ac.mph`): 3D, Electric Currents in the frequency
+domain, length unit cm. Two copper discs (radius 10 cm, 0.5 cm thick, lead wires of radius 0.75 cm) with 3 cm of
+dielectric between them, in an air cylinder (radius and height 20 cm, insulating surface); terminal 10 kV, the other
+electrode grounded. The library model (quartz glass, εr = 4.2, σ = 1e-14 S/m) gives C = 43.443 pF and Re Y =
+1.0478e-14 S at all frequencies. Domains are selected by coordinates in the batch class, so that the geometry can be
+modified. All runs at 25 frequencies 1 Hz – 1 MHz (voids: 50 Hz and 1 kHz).
+
+| File | Cases | Varied | Columns |
+|---|---|---|---|
+| `cap_uniform.csv` | 41 | εr 2–10, σ 1e-12 – 1e-6 S/m (case U00: the library model) | cid, eps, sig, f, ReY, ImY (S), P_glass (W, time average at 10 kV amplitude), solve_s |
+| `cap_debye.csv` | 32 | εr = ε∞ + Δε/(1 + jωτ): ε∞ 2–5, Δε 1–20, τ 10 µs – 0.1 s, σ 1e-13 – 1e-9 S/m | cid, einf, de, tau, sig, f, ReY, ImY, P_glass, solve_s |
+| `cap_layers.csv` | 177 | two layers in the gap: lower layer thickness d1 0.3–2.7 cm, ε1, ε2 2–8, σ1, σ2 1e-12 – 1e-6 S/m | cid, d1 (cm), eps1, sig1, eps2, sig2, f, ReY, ImY, P_glass, E1_avg, E2_avg (mean \|E\| in the lower / upper layer, V/m), E1_max, solve_s |
+| `cap_void.csv` | 25 | coin-shaped air void on the axis in the middle of the gap: radius rv 0.2–3 cm, height hv 0.05–1 cm, εr of the glass 2–10 | cid, rv, hv (cm), eps, sig, f, ReY, ImY, P_glass, E1_avg (mean \|E\| in the void), E2_avg (glass), E1_max, solve_s |
+
+**Ferroelectric actuator** (*Hysteresis in Ferroelectric Material*, `ferroelectric_hysteresis.mph`): PZT disc (radius
+12.7 mm, thickness 0.254 mm) in air, 2D axisymmetric electrostatics, Jiles–Atherton ferroelectric model; voltage
+V0 = Vmax sin(2π t) stepped in t = 0 … 3 (step 0.005, three cycles from the unpolarized state). Cases F00–F03: the library
+parameters of PZT-5A (Ps 0.49 C/m², a 4.4e5 V/m, α 3.6e6 m/F, c 0.18, k 1.9e6 V/m) at Vmax = 600, 800, 1000, 1600 V;
+the others: Sobol samples of Ps 0.3–0.6 C/m², a 2–8e5 V/m, α 1–4e6 m/F, c 0.05–0.4, k 0.8–3e6 V/m, Vmax 600–1600 V.
+
+| File | Contents |
+|---|---|
+| `fe_cases.csv` | one row per converged run (239 of 260; 21 parameter sets with very strong coupling did not converge): cid, Ps, a, alpha, c, k, Vmax, solve_s |
+| `fe_loops.npz` | `t` (601 steps), `E`, `P` (runs × steps, field and polarization z-component at the centre of the disc), `cid` |
+
+Results and checks: the own axisymmetric finite-element code of the notebook reproduces the library capacitor within
+0.13 % (C) and 0.04 % (Re Y); the two-layer runs agree with the series-layer formula in the middle of the gap, the
+fringing field adds 5–16 % to the capacitance. The single-point Jiles–Atherton model reproduces the PZT-5A loops of
+COMSOL (remanent polarization within 3 %, coercive field within 10–30 %). Solve times: capacitor 10–45 s per case
+(25 frequencies, 34 000–44 000 elements), ferroelectric 5–15 s per case.
+Regenerating: `python gen_capacitor.py <Class> <cases.json>` / `python gen_ferro.py <Class> <cases.json>` (CAP_MPH,
+FE_MPH: paths of the library models without non-ASCII characters), `comsolbatch -inputfile <Class>.class -nosave >
+<Class>.out`, then `python convert_dielectrics.py data/dielectrics <run_dir>`.
 
 ## Notes for training
 
