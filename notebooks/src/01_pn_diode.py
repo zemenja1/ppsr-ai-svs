@@ -240,18 +240,11 @@ def mobility(mu_lattice, a_i, b_i, T):
 _counter = [0]
 
 
-def simulate_diode(Na, Nd, tau, T, voltages, h_junction=1e-7, h_contact=2e-6):
-    """Current density J (A/cm²) of the abrupt Si pn diode at the given anode voltages (V).
-    Na, Nd in cm^-3, tau in s, T in K; h_junction, h_contact = mesh spacing (cm)."""
-    with quiet():
-        return _simulate_diode(Na, Nd, tau, T, voltages, h_junction, h_contact)
-
-
-def _simulate_diode(Na, Nd, tau, T, voltages, h_junction, h_contact):
+def create_diode_device(h_junction=1e-7, h_contact=2e-6):
+    """Creates the 1D mesh and the DEVSIM device; returns (device, region, mesh) names.
+    The mesh spacing grows from h_junction at the junction to h_contact at the contacts."""
     _counter[0] += 1
     dev, reg, mesh = f"diode{_counter[0]}", "Si", f"mesh{_counter[0]}"
-
-    # --- mesh: fine at the junction, coarse at the contacts
     devsim.create_1d_mesh(mesh=mesh)
     devsim.add_1d_mesh_line(mesh=mesh, pos=0.0, ps=h_contact, tag="anode")
     devsim.add_1d_mesh_line(mesh=mesh, pos=LENGTH / 2, ps=h_junction, tag="junction")
@@ -261,6 +254,18 @@ def _simulate_diode(Na, Nd, tau, T, voltages, h_junction, h_contact):
     devsim.add_1d_region(mesh=mesh, material="Si", region=reg, tag1="anode", tag2="cathode")
     devsim.finalize_mesh(mesh=mesh)
     devsim.create_device(mesh=mesh, device=dev)
+    return dev, reg, mesh
+
+
+def simulate_diode(Na, Nd, tau, T, voltages, h_junction=1e-7, h_contact=2e-6):
+    """Current density J (A/cm²) of the abrupt Si pn diode at the given anode voltages (V).
+    Na, Nd in cm^-3, tau in s, T in K; h_junction, h_contact = mesh spacing (cm)."""
+    with quiet():
+        return _simulate_diode(Na, Nd, tau, T, voltages, h_junction, h_contact)
+
+
+def _simulate_diode(Na, Nd, tau, T, voltages, h_junction, h_contact):
+    dev, reg, mesh = create_diode_device(h_junction, h_contact)
 
     # --- material parameters
     SetSiliconParameters(dev, reg, T)
@@ -327,6 +332,49 @@ def _simulate_diode(Na, Nd, tau, T, voltages, h_junction, h_contact):
     return np.array([J[v] for v in voltages])
 
 
+# %% [markdown]
+# ### The DEVSIM mesh and the doping profile
+# The diode is a 5 µm long silicon bar with an abrupt junction in the middle: acceptors $N_A$ on the left
+# (p side, anode), donors $N_D$ on the right (n side, cathode). Near the junction the carrier densities change
+# by many orders of magnitude within a few tens of nanometres, so the mesh is fine there (1 nm) and its spacing
+# grows towards the contacts (20 nm). Every dot below is one mesh node – one unknown for each of the three
+# equations (potential, electrons, holes).
+
+# %%
+with quiet():
+    _dev, _reg, _mesh = create_diode_device()
+    x_nodes = np.array(devsim.get_node_model_values(device=_dev, region=_reg, name="x"))
+    devsim.delete_device(device=_dev)
+    devsim.delete_mesh(mesh=_mesh)
+x_um = x_nodes * 1e4
+Na_ex, Nd_ex = 1e17, 1e16
+net = np.where(x_nodes < LENGTH / 2, -Na_ex, Nd_ex)
+
+fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 5.5), sharex=True, gridspec_kw={"height_ratios": [2, 1]})
+ax1.step(x_um, net, where="mid", color="k", lw=1)
+ax1.fill_between(x_um, net, 0, where=net < 0, step="mid", color="tab:blue", alpha=0.3, label="p side: −N_A")
+ax1.fill_between(x_um, net, 0, where=net > 0, step="mid", color="tab:red", alpha=0.3, label="n side: +N_D")
+ax1.plot(x_um, np.zeros_like(x_um), "|", color="0.3", ms=8, label=f"mesh nodes ({len(x_um)})")
+ax1.set(ylabel="N_D − N_A (cm⁻³)", ylim=(-3e17, 3e17),
+        title=f"Net doping of an example diode (N_A = {Na_ex:.0e}, N_D = {Nd_ex:.0e} cm⁻³) and the DEVSIM mesh")
+ax1.set_yscale("symlog", linthresh=1e14)
+ax1.legend(fontsize=8, loc="upper left")
+ax2.semilogy(0.5 * (x_um[1:] + x_um[:-1]), np.diff(x_nodes) * 1e7, "o", ms=2)
+ax2.set(xlabel="x (µm)", ylabel="mesh spacing (nm)", title="Mesh spacing: 1 nm at the junction, 20 nm at the contacts")
+fig.tight_layout()
+
+# inset: zoom into the junction to see the individual nodes
+fig, ax = plt.subplots(figsize=(10, 1.6))
+zoom = np.abs(x_um - LENGTH * 1e4 / 2) < 0.05
+ax.plot(x_um[zoom], np.zeros(zoom.sum()), "|", color="k", ms=12)
+ax.axvline(LENGTH * 1e4 / 2, color="r", lw=1, label="junction")
+ax.set(xlabel="x (µm)", yticks=[], title="Zoom: ±50 nm around the junction")
+ax.legend(fontsize=8)
+fig.tight_layout()
+print(f"{len(x_um)} nodes, spacing {np.diff(x_nodes).min() * 1e7:.2f}–{np.diff(x_nodes).max() * 1e7:.1f} nm")
+
+
+# %%
 # --- helpers used in the rest of the notebook
 VOLTAGES = np.sort(comsol.V_V.unique())  # the 23 voltages of the COMSOL dataset
 J_MIN = 1e-7  # A/cm²: smaller currents are below the numerical resolution of the simulators

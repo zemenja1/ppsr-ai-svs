@@ -113,6 +113,16 @@
 #   metal work function $\Phi_M = 4.1$ V;
 # * source, body and the bottom of the substrate at 0 V.
 #
+# ![Net doping of the MOSFET computed in COMSOL](https://raw.githubusercontent.com/zemenja1/ppsr-ai-svs/main/notebooks/figures/mosfet_doping_comsol.png)
+#
+# *Net doping $N_D - N_A$ of the tier 1 device (cross-section, the gate lies on the top surface between the
+# source and the drain). The heavily doped n⁺ source (left) and drain (right), ~$10^{20}\ \mathrm{cm^{-3}}$, have
+# a junction depth of $x_j = 0.25\ \mu$m below the surface; the p-type substrate ($N_A = 10^{17}\ \mathrm{cm^{-3}}$)
+# appears dark blue on this linear scale. The n⁺ regions fall off gradually (Gaussian profiles), so the
+# effective channel is a little shorter than the gate. Figure: plotted in **COMSOL Multiphysics® 6.3**,
+# Semiconductor Module, from the Application Library model “DC Characteristics of a MOS Transistor”
+# (COMSOL AB); COMSOL Multiphysics is a registered trademark of COMSOL AB.*
+#
 # **Numerics.** The equations are discretized with the finite-element method on a mesh refined under the gate
 # (~5 000 elements, ~15 000 unknowns) and solved with Newton's method. The voltages are ramped in small steps
 # (*continuation*): first $V_G$ at a small drain voltage, then $V_D$ for each $V_G$, each solution being the
