@@ -289,15 +289,17 @@ def create_diode_device(h_junction=1e-7, h_contact=2e-6):
     return dev, reg, mesh
 
 
-def simulate_diode(Na, Nd, tau, T, voltages, h_junction=1e-7, h_contact=2e-6, Eg=1.12):
+def simulate_diode(Na, Nd, tau, T, voltages, h_junction=1e-7, h_contact=2e-6, Eg=1.12, profiles=None):
     """Current density J (A/cm²) of the abrupt Si pn diode at the given anode voltages (V).
     Na, Nd in cm^-3, tau in s, T in K; h_junction, h_contact = mesh spacing (cm);
-    Eg = band gap (eV), 1.12 eV for silicon (used in Section 5 to study other band gaps)."""
+    Eg = band gap (eV), 1.12 eV for silicon (used in Section 5 to study other band gaps).
+    profiles: optional dict; if given, the solution at each voltage is stored in it as
+    profiles[V] = {"x": ..., "psi": ..., "n": ..., "p": ...} (x in cm, psi in V, n and p in cm^-3)."""
     with quiet():
-        return _simulate_diode(Na, Nd, tau, T, voltages, h_junction, h_contact, Eg)
+        return _simulate_diode(Na, Nd, tau, T, voltages, h_junction, h_contact, Eg, profiles)
 
 
-def _simulate_diode(Na, Nd, tau, T, voltages, h_junction, h_contact, Eg):
+def _simulate_diode(Na, Nd, tau, T, voltages, h_junction, h_contact, Eg, profiles=None):
     dev, reg, mesh = create_diode_device(h_junction, h_contact)
 
     # --- material parameters
@@ -360,6 +362,10 @@ def _simulate_diode(Na, Nd, tau, T, voltages, h_junction, h_contact, Eg):
                         raise
             J[v] = sum(devsim.get_contact_current(device=dev, contact="anode", equation=eq)
                        for eq in ("ElectronContinuityEquation", "HoleContinuityEquation"))
+            if profiles is not None:
+                profiles[v] = {name: np.array(devsim.get_node_model_values(device=dev, region=reg, name=model))
+                               for name, model in [("x", "x"), ("psi", "Potential"), ("n", "Electrons"),
+                                                   ("p", "Holes")]}
     devsim.delete_device(device=dev)
     devsim.delete_mesh(mesh=mesh)
     return np.array([J[v] for v in voltages])
@@ -427,6 +433,104 @@ def curve(Na, Nd, tau, T, V):
     """Input table of one diode (or a parameter sweep) for the neural network."""
     return pd.DataFrame({"Na_cm3": Na, "Nd_cm3": Nd, "tau_s": tau, "T_K": T, "V_V": V})
 
+
+# %% [markdown]
+# ### Band diagram and the depletion region
+# The COMSOL tutorial model shows the **energy band diagram** of the diode in equilibrium:
+#
+# ![Equilibrium band diagram of the pn junction computed in COMSOL](https://raw.githubusercontent.com/zemenja1/ppsr-ai-svs/main/notebooks/figures/pn_diode_bands_comsol.png)
+#
+# *Conduction band edge $E_c$, valence band edge $E_v$ and the quasi-Fermi levels $E_{fn}$, $E_{fp}$ in equilibrium
+# (the Fermi level is the zero of energy), computed with the finite-element (FE) and the finite-volume (FV)
+# discretization. Figure: plotted in **COMSOL Multiphysics® 6.3**, Semiconductor Module, from the Application
+# Library model of the 1D pn junction (COMSOL AB); COMSOL Multiphysics is a registered trademark of COMSOL AB.*
+#
+# We draw the same diagram from DEVSIM, now also under bias. The energies (in eV) follow from the solution
+# $\psi$, $n$, $p$:
+# $$E_i = -q\psi,\qquad E_c \approx E_i + \tfrac{1}{2}E_g,\qquad E_v \approx E_i - \tfrac{1}{2}E_g,\qquad
+#   E_{fn} = E_i + k_BT\ln\frac{n}{n_i},\qquad E_{fp} = E_i - k_BT\ln\frac{p}{n_i},$$
+# where $E_i$ is the intrinsic level (the middle of the gap, up to a correction of ~1 meV) and $E_{fn}$, $E_{fp}$
+# are the **quasi-Fermi levels** of electrons and holes. In equilibrium both equal the Fermi level; under a bias
+# $V$ they split by $qV$ in the depletion region.
+#
+# Around the junction the mobile carriers are swept out by the field and only the ionized dopants remain – the
+# **depletion region** (space-charge region). In the depletion approximation its width is
+# $$W = x_p + x_n = \sqrt{\frac{2\varepsilon\,(V_{bi} - V)}{q}\,\frac{N_A + N_D}{N_A N_D}},\qquad
+#   V_{bi} = \frac{k_BT}{q}\ln\frac{N_A N_D}{n_i^2},\qquad x_n = W\frac{N_A}{N_A+N_D},\quad x_p = W\frac{N_D}{N_A+N_D},$$
+# where $V_{bi}$ is the **built-in voltage** (the band bending in equilibrium) and $x_p$, $x_n$ are the parts of
+# the depletion region on the p and n side. The region extends mostly into the **less doped** side, because the
+# charge on both sides must be equal: $qN_Ax_p = qN_Dx_n$. Reverse bias ($V<0$) widens it, forward bias narrows it.
+#
+# From the simulation we take the edge of the depletion region where the majority-carrier concentration has
+# dropped to half of the doping ($p = N_A/2$ on the p side, $n = N_D/2$ on the n side).
+
+# %%
+Na_b, Nd_b, tau_b, T_b = 1e17, 1e16, 1e-6, 300.0
+Vt_b = KB * T_b / Q
+ni_b = np.sqrt(2.86e19 * 2.66e19) * (T_b / 300) ** 1.5 * np.exp(-1.12 / (2 * Vt_b))  # n_i, as in the simulator
+V_band = np.round(np.arange(-2.0, 0.401, 0.1), 2)
+prof = {}
+simulate_diode(Na_b, Nd_b, tau_b, T_b, V_band, profiles=prof)
+
+
+def depletion_edges(pr):
+    """Edges of the depletion region (cm): p = NA/2 on the p side, n = ND/2 on the n side."""
+    x = pr["x"]
+    left, right = x < LENGTH / 2, x > LENGTH / 2
+    x_left = np.interp(Na_b / 2, pr["p"][left][::-1], x[left][::-1])   # p falls towards the junction
+    x_right = np.interp(Nd_b / 2, pr["n"][right], x[right])            # n rises away from the junction
+    return x_left, x_right
+
+
+fig, axes = plt.subplots(1, 3, figsize=(15, 4.2), sharey=True)
+for ax, v in zip(axes, [-2.0, 0.0, 0.4]):
+    pr = prof[v]
+    xu = (pr["x"] - LENGTH / 2) * 1e4  # µm, junction at 0 as in the COMSOL figure
+    Ei = -pr["psi"]
+    ax.plot(xu, Ei + 0.56, "b-", label="E_c")
+    ax.plot(xu, Ei - 0.56, "r-", label="E_v")
+    ax.plot(xu, Ei + Vt_b * np.log(pr["n"] / ni_b), "c--", label="E_fn")
+    ax.plot(xu, Ei - Vt_b * np.log(pr["p"] / ni_b), "m--", label="E_fp")
+    xl, xr = depletion_edges(pr)
+    ax.axvspan((xl - LENGTH / 2) * 1e4, (xr - LENGTH / 2) * 1e4, color="0.9", label="depletion region")
+    ax.set(xlabel="x (µm)", title=f"V = {v:+.1f} V")
+axes[0].set_ylabel("energy (eV)")
+axes[0].legend(fontsize=8, loc="lower left")
+fig.suptitle(f"DEVSIM band diagram: N_A = {Na_b:.0e} cm⁻³ (p, left), N_D = {Nd_b:.0e} cm⁻³ (n, right)")
+fig.tight_layout()
+
+# depletion width: simulation versus depletion approximation
+eps_si = 11.8 * EPS0
+Vbi = Vt_b * np.log(Na_b * Nd_b / ni_b ** 2)
+edges = np.array([depletion_edges(prof[v]) for v in V_band])
+x_p_sim, x_n_sim = (LENGTH / 2 - edges[:, 0]) * 1e4, (edges[:, 1] - LENGTH / 2) * 1e4
+V_th = np.linspace(-2, 0.45, 200)
+W_th = np.sqrt(2 * eps_si * (Vbi - V_th) / Q * (Na_b + Nd_b) / (Na_b * Nd_b)) * 1e4
+
+fig, ax = plt.subplots(figsize=(7, 4))
+ax.plot(V_th, W_th, "k-", label="W, depletion approximation")
+ax.plot(V_th, W_th * Na_b / (Na_b + Nd_b), "b--", lw=1, label="x_n (n side)")
+ax.plot(V_th, W_th * Nd_b / (Na_b + Nd_b), "r--", lw=1, label="x_p (p side)")
+ax.plot(V_band, x_p_sim + x_n_sim, "ko", label="W, DEVSIM")
+ax.plot(V_band, x_n_sim, "bs", ms=4, label="x_n, DEVSIM")
+ax.plot(V_band, x_p_sim, "r^", ms=4, label="x_p, DEVSIM")
+ax.set(xlabel="V (V)", ylabel="width (µm)", title=f"Depletion region width (V_bi = {Vbi:.2f} V)")
+ax.legend(fontsize=8)
+fig.tight_layout()
+print(f"V_bi = {Vbi:.3f} V; at V = 0: W = {x_p_sim[V_band == 0][0] + x_n_sim[V_band == 0][0]:.3f} µm (DEVSIM), "
+      f"{np.interp(0, V_th, W_th):.3f} µm (depletion approximation)")
+
+# %% [markdown]
+# **Observe:** in equilibrium the Fermi level is flat and the bands bend by $qV_{bi}$; under bias the
+# quasi-Fermi levels split by $qV$ and the band bending changes to $q(V_{bi}-V)$. The depletion region lies
+# almost entirely on the lightly doped n side and follows $W\propto\sqrt{V_{bi}-V}$ closely. The simulated width
+# is about 5 % smaller: the depletion approximation assumes an abrupt edge, while in reality the majority
+# carriers spill a few Debye lengths into the depletion region. A more accurate formula replaces $V_{bi}-V$ by
+# $V_{bi}-V-2k_BT/q$. Near and above $V_{bi}$ in forward bias the depletion approximation breaks down – the
+# region is flooded with injected carriers.
+#
+# Note the energy scale: the applied voltage moves the Fermi level of the anode contact to $-qV$, so in reverse
+# bias the bands of the p side are lifted, in forward bias they are lowered.
 
 # %% [markdown]
 # ### Does DEVSIM agree with COMSOL?
@@ -1053,7 +1157,87 @@ draw_explorer()
 #    how the errors change.
 # 4. What happens to the prediction for a temperature outside the training range, e.g. 450 K? Try it with
 #    `model_A.predict_J(curve(1e16, 1e16, 1e-6, 450.0, V))` and explain the result.
+
+
+# %% [markdown]
+# ## 12 Tasks
+# Work in your own copy of the notebook (*File → Save a copy in Drive*). Write the code with the help of
+# **Gemini in Colab** – but check every result against the physics of this notebook: a plausible-looking plot
+# is not yet a correct one. Hand in the notebook with your code, plots and short answers.
 #
+# ### Task 1: characterize one diode
+# Diode: $N_A = 2\times10^{17}\ \mathrm{cm^{-3}}$, $N_D = 5\times10^{15}\ \mathrm{cm^{-3}}$, $\tau = 0.3\ \mu$s, $T = 330$ K.
+#
+# 1. Simulate the I–V curve with DEVSIM from −2 to 0.8 V and plot it on a log and a linear scale.
+# 2. Predict the same curve with the surrogate (model A) and plot the ratio $J_\mathrm{DNN}/J_\mathrm{DEVSIM}$.
+# 3. Determine:
+#    * the current density at 0.6 V;
+#    * the threshold voltage $V_\mathrm{on}$ at $J_\mathrm{on} = 10\ \mathrm{A/cm^2}$;
+#    * the ideality factor $n_\mathrm{id}$ and $J_0$ from the Shockley fit (Section 5);
+#    * the reverse current density at −2 V – is it above the resolution limit $J_\mathrm{min}$?
+#    * the built-in voltage $V_{bi}$ and the depletion width at 0 V and at −2 V.
+# 4. Which side of the junction determines $J_0$ and which side holds most of the depletion region? Explain
+#    with the formulas of Sections 1 and 5.
+#
+# ### Task 2: the breakdown voltage of a power diode
+# **Motivation.** Every rectifier and power diode is rated by the reverse voltage it can block. Above the
+# **breakdown voltage** $V_{BR}$ the reverse current rises steeply by **avalanche multiplication**: in the strong
+# field of the depletion region electrons and holes gain enough energy between collisions to ionize silicon
+# atoms and create new electron–hole pairs, which are accelerated in turn. The designer of a power diode
+# chooses the doping and the thickness of the lightly doped (“drift”) region so that $V_{BR}$ is high enough –
+# but a lightly doped, thick region also has a high resistance in forward bias. You will compute $V_{BR}$ the
+# way device engineers do it, with the **ionization integral**.
+#
+# **Impact ionization coefficients.** The number of electron–hole pairs created by one electron (hole) per unit
+# length of its path depends very strongly on the electric field $E$ (Chynoweth law):
+# $$\alpha_n(E) = a_n\exp\!\left(-\frac{b_n}{|E|}\right),\qquad \alpha_p(E) = a_p\exp\!\left(-\frac{b_p}{|E|}\right).$$
+# For silicon (van Overstraeten and de Man, valid for $1.75\times10^5 < |E| < 6\times10^5$ V/cm):
+#
+# | carrier | $a$ (cm⁻¹) | $b$ (V/cm) |
+# |---|---|---|
+# | electrons, all fields | $7.03\times10^5$ | $1.231\times10^6$ |
+# | holes, $\lvert E\rvert < 4\times10^5$ V/cm | $1.582\times10^6$ | $2.036\times10^6$ |
+# | holes, $\lvert E\rvert > 4\times10^5$ V/cm | $6.71\times10^5$ | $1.693\times10^6$ |
+#
+# **Breakdown condition.** Let the depletion region extend from $x = 0$ (p side) to $x = W$ (n side). A carrier
+# crossing it creates on average $\int\alpha\,dx$ new pairs; the multiplication diverges – avalanche breakdown –
+# when
+# $$\int_0^W \alpha_n(x)\,\exp\!\left(-\int_x^W\bigl[\alpha_n(x') - \alpha_p(x')\bigr]\,dx'\right)dx = 1 .$$
+# (For equal coefficients $\alpha_n = \alpha_p = \alpha$ this reduces to $\int_0^W\alpha\,dx = 1$: one new pair per
+# carrier crossing the region.) The drift–diffusion model of this notebook does **not** contain impact
+# ionization, so the simulated current does not show the breakdown. Instead you compute the field $E(x)$ with
+# DEVSIM at a given reverse bias and evaluate the integral as a post-processing step; $V_{BR}$ is the reverse
+# voltage at which the integral reaches 1.
+#
+# **Analytic reference.** For a one-sided abrupt p⁺n junction the depletion approximation gives a triangular
+# field with the maximum $E_{max} = \sqrt{2qN_D(V_{bi}-V)/\varepsilon}$ at the junction, and an empirical rule
+# (Sze) gives
+# $$V_{BR} \approx 60\left(\frac{E_g}{1.1\ \mathrm{eV}}\right)^{3/2}\left(\frac{N_D}{10^{16}\ \mathrm{cm^{-3}}}\right)^{-3/4}\ \mathrm{V}.$$
+#
+# **What to do**
+# 1. Build a p⁺n diode with $N_A = 10^{18}\ \mathrm{cm^{-3}}$ and $N_D = 10^{15}$ and $10^{16}\ \mathrm{cm^{-3}}$
+#    ($\tau = 1\ \mu$s, 300 K). Estimate first, with the depletion approximation, how wide the depletion region
+#    will be at breakdown, and make the n region of the device longer than that – otherwise the depletion region
+#    reaches the contact (*punch-through*).
+# 2. Ramp the reverse bias in steps up to a few hundred volts. At each step read the electric field along the
+#    device (DEVSIM: the edge model `ElectricField`, or $E = -d\psi/dx$ from the node values of `Potential`).
+# 3. Evaluate the ionization integral at each bias and find $V_{BR}$ by interpolation.
+# 4. Compare your $V_{BR}$ with the analytic rule; plot $E(x)$ at breakdown and report $E_{max}$ and $W$.
+# 5. *Bonus – punch-through design:* shorten the n region of the $10^{15}\ \mathrm{cm^{-3}}$ diode to 10 µm. What
+#    happens to the field profile and to $V_{BR}$? What does the designer gain in exchange?
+#
+# **Numerical pitfalls you will meet** (part of the task – describe how you solved them):
+# * the default 5 µm device is far too short, and its mesh too coarse or too fine for a longer device – adapt
+#   `LENGTH` and the mesh spacing;
+# * Newton's method needs small bias steps at high voltage;
+# * $\alpha$ depends exponentially on $E$: the peak field at the junction must be resolved by the mesh, and the
+#   result must not change when you refine the mesh or the bias step – show that it does not;
+# * the surrogate network cannot help here – these voltages are far outside its training data.
+#
+# **Expected order of magnitude:** a few hundred volts for $N_D = 10^{15}\ \mathrm{cm^{-3}}$, a few tens of volts
+# for $10^{16}\ \mathrm{cm^{-3}}$.
+
+# %% [markdown]
 # ## Useful links and literature
 # * P. Hadley: *Physics of Semiconductor Devices* – online lecture notes, TU Graz:
 #   <https://lampz.tugraz.at/~hadley/psd/outline/outline.php>
