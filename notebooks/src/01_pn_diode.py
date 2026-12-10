@@ -52,29 +52,61 @@
 # * **Continuity equations** (carriers are conserved except for recombination $R$):
 #   $$\nabla\cdot\mathbf{J}_n = q\,R, \qquad \nabla\cdot\mathbf{J}_p = -q\,R$$
 # * **Drift–diffusion current densities**:
-#   $$\mathbf{J}_n = q\mu_n n\,\mathbf{E} + qD_n\nabla n, \qquad \mathbf{J}_p = q\mu_p p\,\mathbf{E} - qD_p\nabla p,
+#   $$\mathbf{J}_n = -q\mu_n n\,\nabla\psi + qD_n\nabla n, \qquad \mathbf{J}_p = -q\mu_p p\,\nabla\psi - qD_p\nabla p,
 #   \qquad D = \mu\,\frac{k_BT}{q}\ \text{(Einstein relation)}$$
+#
+#   Both terms are driven by the gradient of a scalar field: the **drift** term by the gradient of the
+#   potential $\psi$ (i.e. by the field $\mathbf E = -\nabla\psi$), the **diffusion** term by the gradient of
+#   the carrier concentration.
 #
 # The total current density is $J = J_n + J_p$; in 1D steady state it is the same everywhere in the device.
 #
+# **Symbols used above**
+#
+# | symbol | meaning | unit |
+# |---|---|---|
+# | $\psi$ | electrostatic potential | V |
+# | $\mathbf E$ | electric field, $\mathbf E = -\nabla\psi$ | V/cm |
+# | $n,\ p$ | electron and hole concentrations | cm⁻³ |
+# | $N_A,\ N_D$ | concentrations of ionized acceptors and donors (doping) | cm⁻³ |
+# | $q$ | elementary charge, $1.602\times10^{-19}$ C | C |
+# | $\varepsilon$ | permittivity of silicon, $\varepsilon = 11.8\,\varepsilon_0$ ($\varepsilon_0$ = vacuum permittivity) | F/cm |
+# | $\mathbf J_n,\ \mathbf J_p$ | electron and hole current densities; $J$ = total current density | A/cm² |
+# | $R$ | net recombination rate (recombination minus generation per volume and time) | cm⁻³ s⁻¹ |
+# | $\mu_n,\ \mu_p$ | electron and hole mobilities | cm²/(V·s) |
+# | $D_n,\ D_p$ | electron and hole diffusion coefficients | cm²/s |
+# | $k_B$ | Boltzmann constant, $1.381\times10^{-23}$ J/K | J/K |
+# | $T$ | temperature of the device | K |
+# | $k_BT/q$ | thermal voltage, 25.9 mV at 300 K | V |
+#
 # ### Material models
-# * **Intrinsic carrier density** – grows extremely fast with temperature:
+# * **Intrinsic carrier density** $n_i$ – the electron (= hole) concentration of undoped silicon; it grows
+#   extremely fast with temperature:
 #   $$n_i(T) = \sqrt{N_c N_v}\,\exp\!\left(-\frac{E_g}{2k_BT}\right), \qquad N_{c,v}\propto T^{3/2},\quad E_g = 1.12\ \mathrm{eV}$$
-# * **Shockley–Read–Hall (SRH) recombination** through defects with carrier lifetime $\tau$:
-#   $$R = \frac{np - n_i^2}{\tau\,(n + n_i) + \tau\,(p + p_i)}$$
-#   ($R>0$: recombination in forward bias, $R<0$: generation in reverse bias.)
+#   Here $N_c$ and $N_v$ are the effective densities of states of the conduction and valence band
+#   ($2.86\times10^{19}$ and $2.66\times10^{19}\ \mathrm{cm^{-3}}$ at 300 K) and $E_g$ is the band gap of silicon.
+#   In equilibrium $np = n_i^2$ (mass-action law).
+# * **Shockley–Read–Hall (SRH) recombination** through defects (traps) in the middle of the band gap, with
+#   carrier lifetime $\tau$ (the same for electrons and holes):
+#   $$R = \frac{np - n_i^2}{\tau\,(n + n_i) + \tau\,(p + n_i)}$$
+#   ($R>0$: recombination in forward bias, where $np > n_i^2$; $R<0$: generation in reverse bias, where
+#   $np < n_i^2$.)
 # * **Mobility** $\mu_{n,p}(N_A+N_D,\,T)$ – decreases with doping (scattering on ionized dopants) and with
 #   temperature (scattering on lattice vibrations). We use the same empirical formula as the COMSOL model.
 #
 # ### What to expect: the ideal diode
 # For moderate forward bias the current follows the Shockley equation
 # $$J = J_0\left[\exp\!\left(\frac{qV}{n_{\mathrm{id}}k_BT}\right)-1\right],$$
-# with ideality factor $n_{\mathrm{id}}\approx 1$ when diffusion of minority carriers dominates and
+# with the saturation current density $J_0$ and the ideality factor $n_{\mathrm{id}}\approx 1$ when diffusion of minority carriers dominates and
 # $n_{\mathrm{id}}\approx 2$ when recombination in the depletion region dominates (low bias, short lifetime).
-# For our short diode (regions much shorter than the diffusion length) the saturation current density is
+# For our short diode (regions much shorter than the diffusion length $L = \sqrt{D\tau}$, the mean distance a
+# minority carrier diffuses before it recombines) the saturation current density is
 # $$J_0 \approx q\,n_i^2\left(\frac{D_n}{W_p N_A} + \frac{D_p}{W_n N_D}\right),$$
-# so it scales with $n_i^2$, i.e. very strongly with temperature. In reverse bias the current saturates at a
-# small value given mainly by **generation** in the depletion region, $J_{\mathrm{gen}}\approx q n_i W/(2\tau)$.
+# where $W_p$ and $W_n$ are the widths of the neutral p and n regions (here a little less than 2.5 µm each).
+# $J_0$ scales with $n_i^2$, i.e. very strongly with temperature. In reverse bias the current saturates at a
+# small value given mainly by **generation** in the depletion region (the region around the junction that is
+# emptied of mobile carriers), $J_{\mathrm{gen}}\approx q n_i W/(2\tau)$, where $W$ is the width of the depletion
+# region; $W$ grows with the reverse voltage and is larger on the less doped side.
 # At high forward bias, **high injection** and the **resistance** of the neutral regions bend the curve down.
 
 # %% [markdown]
@@ -97,7 +129,7 @@
 # ### Surrogate model
 # A simulation of one I–V curve takes seconds. A **surrogate model** is a function
 # $$\hat J = f_\theta(N_A, N_D, \tau, T, V)$$
-# with parameters $\theta$ fitted to simulated examples. Here $f_\theta$ is a small fully connected neural
+# that returns an estimate $\hat J$ of the current density, with parameters $\theta$ (the weights of the network) fitted to simulated examples. Here $f_\theta$ is a small fully connected neural
 # network; once trained it evaluates thousands of I–V curves in milliseconds. The price: it is only as good as
 # its training data, and only inside the parameter range it has seen.
 
@@ -257,19 +289,20 @@ def create_diode_device(h_junction=1e-7, h_contact=2e-6):
     return dev, reg, mesh
 
 
-def simulate_diode(Na, Nd, tau, T, voltages, h_junction=1e-7, h_contact=2e-6):
+def simulate_diode(Na, Nd, tau, T, voltages, h_junction=1e-7, h_contact=2e-6, Eg=1.12):
     """Current density J (A/cm²) of the abrupt Si pn diode at the given anode voltages (V).
-    Na, Nd in cm^-3, tau in s, T in K; h_junction, h_contact = mesh spacing (cm)."""
+    Na, Nd in cm^-3, tau in s, T in K; h_junction, h_contact = mesh spacing (cm);
+    Eg = band gap (eV), 1.12 eV for silicon (used in Section 5 to study other band gaps)."""
     with quiet():
-        return _simulate_diode(Na, Nd, tau, T, voltages, h_junction, h_contact)
+        return _simulate_diode(Na, Nd, tau, T, voltages, h_junction, h_contact, Eg)
 
 
-def _simulate_diode(Na, Nd, tau, T, voltages, h_junction, h_contact):
+def _simulate_diode(Na, Nd, tau, T, voltages, h_junction, h_contact, Eg):
     dev, reg, mesh = create_diode_device(h_junction, h_contact)
 
     # --- material parameters
     SetSiliconParameters(dev, reg, T)
-    ni = np.sqrt(2.86e19 * 2.66e19) * (T / 300) ** 1.5 * np.exp(-1.12 * Q / (2 * KB * T))
+    ni = np.sqrt(2.86e19 * 2.66e19) * (T / 300) ** 1.5 * np.exp(-Eg * Q / (2 * KB * T))
     for name, value in [("Permittivity", 11.8 * EPS0), ("ElectronCharge", Q), ("n_i", ni),
                         ("n1", ni), ("p1", ni), ("taun", tau), ("taup", tau),
                         ("T", T), ("V_t", KB * T / Q), ("kT", KB * T)]:
@@ -442,6 +475,192 @@ pd.DataFrame(rows).round(4)
 # $J_{\mathrm{gen}}\approx q n_i W/(2\tau)$ predicts.
 
 # %% [markdown]
+# ### Comparison with the Shockley equation: the ideality factor
+# Do the simulated curves follow the Shockley equation of Section 1? In forward bias, a few $k_BT/q$ above
+# zero, the “−1” can be neglected and
+# $$\ln J = \ln J_0 + \frac{q}{n_{\mathrm{id}}k_BT}\,V ,$$
+# a straight line in the log plot. A linear fit of $\ln J$ versus $V$ therefore gives the ideality factor
+# $n_{\mathrm{id}}$ from the slope and the saturation current density $J_0$ from the intercept. We fit only the
+# straight part of the curve: $10^{-6} < J < 10^{-1}\ \mathrm{A/cm^2}$ (above the resolution limit and below the
+# high-injection region).
+#
+# We also compute $J_0$ from the formula of Section 1 (short diode, $W_p = W_n = 2.5\ \mu$m, the diffusion
+# coefficients $D = \mu k_BT/q$ of the minority carriers from the same mobility formula as the simulators) and
+# draw the **ideal** Shockley curve with $n_{\mathrm{id}} = 1$.
+
+# %%
+def mobility_np(mu_lattice, a_i, b_i, T, Ntot):
+    """The mobility formula of the simulators (see `mobility` above), evaluated with NumPy."""
+    mul = mu_lattice * (T / 300) ** -2.2
+    mui = (a_i * T ** 1.5 / Ntot) / (np.log(1 + b_i * T ** 2 / Ntot) - b_i * T ** 2 / (Ntot + b_i * T ** 2))
+    x = np.sqrt(6 * mul / mui)
+    return mul * (1.025 / (1 + (x / 1.68) ** 1.43) - 0.025)
+
+
+def n_intrinsic(T, Eg=1.12):
+    return np.sqrt(2.86e19 * 2.66e19) * (T / 300) ** 1.5 * np.exp(-Eg * Q / (2 * KB * T))
+
+
+def J0_shockley(Na, Nd, T, W=LENGTH / 2):
+    """Saturation current density (A/cm²) of the short diode, J0 = q ni² (Dn/(Wp NA) + Dp/(Wn ND))."""
+    Vt = KB * T / Q
+    Dn = mobility_np(1430, 4.61e17, 1.52e15, T, Na) * Vt  # electrons are minority carriers on the p side
+    Dp = mobility_np(495, 1e17, 6.25e14, T, Nd) * Vt      # holes are minority carriers on the n side
+    return Q * n_intrinsic(T) ** 2 * (Dn / (W * Na) + Dp / (W * Nd))
+
+
+def fit_shockley(V, J, T, J_lo=1e-6, J_hi=1e-1):
+    """Fits ln J = ln J0 + qV/(n_id kB T) to the forward points with J_lo < J < J_hi; returns (n_id, J0)."""
+    V, J = np.asarray(V), np.asarray(J)
+    m = (V > 0) & (J > J_lo) & (J < J_hi)
+    if m.sum() < 3:
+        return np.nan, np.nan
+    slope, intercept = np.polyfit(V[m], np.log(J[m]), 1)
+    return Q / (KB * T * slope), np.exp(intercept)
+
+
+# two COMSOL diodes near room temperature: the longest and the shortest lifetime
+room = first[(first.T_K > 285) & (first.T_K < 315)]
+examples = [room.tau_s.idxmax(), room.tau_s.idxmin()]
+V_fine = np.linspace(0.02, 0.8, 79)
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 4.3))
+for dev, color in zip(examples, ["tab:blue", "tab:red"]):
+    p = first.loc[dev]
+    g = comsol[comsol.device_id == dev].sort_values("V_V")
+    g = g[g.V_V > 0]
+    n_fit, J0_fit = fit_shockley(g.V_V, g.J_A_cm2, p.T_K)
+    J0_th = J0_shockley(p.Na_cm3, p.Nd_cm3, p.T_K)
+    Vt = KB * p.T_K / Q
+    J_dev = simulate_diode(p.Na_cm3, p.Nd_cm3, p.tau_s, p.T_K, V_fine)
+    label = f"τ = {p.tau_s:.0e} s"
+    ax1.semilogy(g.V_V, g.J_A_cm2, "o", color=color, ms=5, label=f"COMSOL, {label}")
+    ax1.semilogy(V_fine, J_dev, "-", color=color, lw=1, label=f"DEVSIM, {label}")
+    ax1.semilogy(V_fine, J0_fit * np.exp(V_fine / (n_fit * Vt)), "--", color=color,
+                 label=f"fit: n_id = {n_fit:.2f}, J0 = {J0_fit:.1e} A/cm²")
+    ax1.semilogy(V_fine, J0_th * np.expm1(V_fine / Vt), ":", color="k", lw=1.5,
+                 label=f"ideal Shockley: n_id = 1, J0 = {J0_th:.1e} A/cm²" if dev == examples[0] else None)
+    ax2.plot(V_fine, 1 / (Vt * np.gradient(np.log(J_dev), V_fine)), "-", color=color, label=f"DEVSIM, {label}")
+    print(f"{dev}: NA = {p.Na_cm3:.1e}, ND = {p.Nd_cm3:.1e} cm⁻³, τ = {p.tau_s:.1e} s, T = {p.T_K:.0f} K → "
+          f"n_id = {n_fit:.2f}, J0 fit = {J0_fit:.2e}, J0 formula = {J0_th:.2e} A/cm²")
+ax1.axhspan(1e-6, 1e-1, color="0.93", zorder=0, label="fitting window")
+ax1.set(xlabel="V (V)", ylabel="J (A/cm²)", ylim=(1e-12, 1e4), title="Forward bias: simulation and Shockley equation")
+ax1.legend(fontsize=7, loc="upper left")
+ax2.axhline(1, color="k", lw=0.5)
+ax2.axhline(2, color="k", lw=0.5)
+ax2.set(xlabel="V (V)", ylabel="n_id(V) = (q/k_BT) / (d ln J/dV)", ylim=(0.8, 2.5),
+        title="Local ideality factor along the curve")
+ax2.legend(fontsize=8)
+fig.tight_layout()
+
+# %% [markdown]
+# The ideal Shockley curve (black dotted) belongs to the first diode. The local ideality factor on the right is
+# the slope of the log plot expressed as $n_{\mathrm{id}}$: it is 1 where the straight line has the ideal slope
+# $q/k_BT$ (one decade per ~60 mV at 300 K) and larger where the curve is flatter.
+#
+# Now we fit all 500 COMSOL diodes.
+
+# %%
+fits = []
+for dev, g in comsol.groupby("device_id"):
+    p = g.iloc[0]
+    n_fit, J0_fit = fit_shockley(g.V_V, g.J_A_cm2, p.T_K)
+    fits.append({"device_id": dev, "tau_s": p.tau_s, "T_K": p.T_K, "n_id": n_fit, "J0_fit": J0_fit,
+                 "J0_formula": J0_shockley(p.Na_cm3, p.Nd_cm3, p.T_K)})
+fits = pd.DataFrame(fits)
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 4.3))
+sc = ax1.scatter(fits.tau_s, fits.n_id, c=fits.T_K, s=10, cmap="coolwarm")
+ax1.set(xscale="log", xlabel="τ (s)", ylabel="fitted n_id", title="Ideality factor of the 500 COMSOL diodes")
+fig.colorbar(sc, ax=ax1, label="T (K)")
+sc = ax2.scatter(fits.J0_formula, fits.J0_fit, c=fits.n_id, s=10, cmap="viridis", vmin=1, vmax=1.5)
+lims = [fits[["J0_formula", "J0_fit"]].min().min() / 3, fits[["J0_formula", "J0_fit"]].max().max() * 3]
+ax2.plot(lims, lims, "k--", lw=1, label="fit = formula")
+ax2.set(xscale="log", yscale="log", xlim=lims, ylim=lims, xlabel="J0 from the formula (A/cm²)",
+        ylabel="J0 from the fit (A/cm²)", title="Saturation current density")
+ax2.legend(fontsize=8)
+fig.colorbar(sc, ax=ax2, label="fitted n_id")
+fig.tight_layout()
+ideal = fits.n_id < 1.05
+print(f"diodes with n_id < 1.05: {ideal.sum()}; for them J0_fit / J0_formula = "
+      f"{(fits.J0_fit / fits.J0_formula)[ideal].median():.2f} (median)")
+
+# %% [markdown]
+# **Observe:**
+# * Diodes with a **long lifetime** ($\tau \gtrsim 1\ \mu$s) have $n_{\mathrm{id}} \approx 1$: the current is the
+#   diffusion of minority carriers, as the Shockley equation assumes, and the fitted $J_0$ is close to the
+#   formula. The remaining difference comes mostly from the neutral regions being shorter than 2.5 µm – part of
+#   each side is taken by the depletion region.
+# * With a **short lifetime** the slope is smaller: many carriers recombine inside the depletion region before
+#   they can diffuse, and this recombination current grows only as $\exp(qV/2k_BT)$. The local ideality factor
+#   of the short-lifetime diode approaches 2 at low bias and falls back towards 1 at higher bias, where the
+#   diffusion current takes over. A single fit over the whole window averages the two and gives values between
+#   1 and ~1.6. The Shockley equation with $n_{\mathrm{id}} = 1$ does not describe these diodes; the fitted $J_0$
+#   then has no simple physical meaning and lies far above the formula.
+# * At a **higher temperature** $n_{\mathrm{id}}$ is closer to 1 for the same lifetime: the diffusion current grows
+#   with $n_i^2$, the recombination current only with $n_i$, so diffusion wins at high $T$.
+# * The local ideality factor also rises at high forward bias (high injection and the resistance of the neutral
+#   regions) – the reason why the fitting window ends at $10^{-1}\ \mathrm{A/cm^2}$.
+#
+# **Try it:** change the fitting window `J_lo`, `J_hi` of `fit_shockley` and see how the fitted $n_{\mathrm{id}}$
+# depends on it.
+
+# %% [markdown]
+# ### The band gap and the threshold voltage
+# The whole notebook uses silicon, $E_g = 1.12$ eV. A silicon diode “opens” at about 0.6–0.7 V, a GaAs LED
+# ($E_g = 1.42$ eV) at about 1 V, a blue GaN LED or a SiC power diode ($E_g \approx 3.3$ eV) at about 2.5–3 V. Why?
+#
+# In the Shockley equation the band gap enters only through $J_0\propto n_i^2 = N_cN_v\exp(-E_g/k_BT)$. Write
+# $J_0 = q\,N_cN_v\,S\,\exp(-E_g/k_BT)$ with $S = D_n/(W_pN_A) + D_p/(W_nN_D)$ from Section 1, and ask at which
+# voltage $V_{\mathrm{on}}$ the current reaches a chosen “on” current density $J_{\mathrm{on}}$ (here 10 A/cm²):
+# $$V_{\mathrm{on}} = \frac{k_BT}{q}\ln\frac{J_{\mathrm{on}}}{J_0}
+#   = \frac{E_g}{q} - \frac{k_BT}{q}\ln\frac{q\,N_cN_v\,S}{J_{\mathrm{on}}} .$$
+# The second term does not depend on $E_g$, so **$V_{\mathrm{on}}$ grows one-to-one with the band gap**: 1 eV more
+# gap means 1 V more threshold voltage.
+#
+# We test this with DEVSIM by changing only $E_g$ in $n_i(T)$ and keeping everything else of silicon
+# ($N_c$, $N_v$, mobility, permittivity). This is a *thought experiment* – “silicon with a different band gap” –
+# not a model of GaAs or SiC, which also differ in these other properties. Each sweep stops at $E_g - 0.2$ V,
+# where the current is already above $10^3\ \mathrm{A/cm^2}$.
+
+# %%
+EG_VALUES = [1.12, 1.42, 2.0, 2.5, 3.0]  # eV
+J_ON = 10.0  # A/cm², the "on" current that defines the threshold voltage
+p_eg = dict(Na=1e16, Nd=1e16, tau=1e-6, T=300.0)
+Vt = KB * p_eg["T"] / Q
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 4.3))
+colors = plt.cm.viridis(np.linspace(0, 0.9, len(EG_VALUES)))
+V_on_sim, V_on_formula = [], []
+for Eg, color in zip(EG_VALUES, colors):
+    V_eg = np.round(np.arange(0.02, Eg - 0.2 + 1e-9, 0.02), 3)
+    J_eg = simulate_diode(p_eg["Na"], p_eg["Nd"], p_eg["tau"], p_eg["T"], V_eg, Eg=Eg)
+    V_on_sim.append(np.interp(np.log(J_ON), np.log(J_eg), V_eg))
+    J0 = J0_shockley(p_eg["Na"], p_eg["Nd"], p_eg["T"]) * (n_intrinsic(p_eg["T"], Eg) / n_intrinsic(p_eg["T"])) ** 2
+    V_on_formula.append(Vt * np.log(J_ON / J0))
+    ax1.plot(V_eg, J_eg, "-", color=color, lw=2, label=f"E_g = {Eg} eV")
+ax1.axhline(J_ON, color="k", ls=":", lw=1, label=f"J_on = {J_ON:g} A/cm²")
+ax1.set(xlabel="V (V)", ylabel="J (A/cm²)", ylim=(-2, 60), title="DEVSIM I–V curves, linear scale")
+ax1.legend(fontsize=8)
+ax2.plot(EG_VALUES, V_on_sim, "o", ms=8, label="DEVSIM")
+ax2.plot(EG_VALUES, V_on_formula, "k--", label="Shockley formula")
+ax2.set(xlabel="E_g (eV)", ylabel="V_on (V)", title=f"Threshold voltage at J = {J_ON:g} A/cm²")
+ax2.legend()
+fig.tight_layout()
+print(pd.DataFrame({"E_g (eV)": EG_VALUES, "V_on DEVSIM (V)": V_on_sim, "V_on formula (V)": V_on_formula,
+                    "E_g/q - V_on (V)": np.array(EG_VALUES) - np.array(V_on_sim)}).round(3).to_string(index=False))
+
+# %% [markdown]
+# **Observe:** the curves have the same shape and are only shifted along the voltage axis; $E_g/q - V_{\mathrm{on}}$
+# is the same for all band gaps. The “threshold voltage” of a diode is therefore mostly a property of the
+# **material** (its band gap), while doping, lifetime and temperature change it only by tens or hundreds of
+# millivolts – through the logarithm. This is why the forward voltage of an LED tells you its colour: the photon
+# energy $h\nu\approx E_g$ and $V_{\mathrm{on}}\approx E_g/q$ minus a few tenths of a volt.
+#
+# **Try it:** repeat the experiment at $T = 350$ K, or for a short lifetime $\tau = 10$ ns. Does the shift with
+# $E_g$ stay one-to-one?
+
+# %% [markdown]
 # ## 6 Your own DEVSIM dataset
 #
 # We sample `N_DIODES` new diodes by Latin hypercube sampling in the same parameter ranges and simulate them.
@@ -486,7 +705,7 @@ print(f"{devsim_data.device_id.nunique()} diodes simulated in {time.time() - t0:
 #   engineering*) makes learning easier. All inputs are standardized to zero mean and unit variance.
 # * **Output** $y$: the current density spans >10 orders of magnitude and changes sign. Training directly on
 #   $J$ would make the network ignore all small currents. We use the transformation
-#   $$y = \operatorname{asinh}\!\left(\frac{J}{J_s}\right),\qquad J_s = 10^{-8}\ \mathrm{A/cm^2},$$
+#   $$y = \operatorname{asinh}\!\left(\frac{J}{J_s}\right),\qquad J_s = 10^{-8}\ \mathrm{A/cm^2}\ \text{(scale current density)},$$
 #   which behaves like $\ln(2J/J_s)$ for large positive $J$, like $-\ln(2|J|/J_s)$ for large negative $J$, and is
 #   smooth around zero. The scale $J_s$ is chosen near the numerical resolution limit: currents much smaller
 #   than $J_s$ are mapped close to $y=0$, so the network does not waste effort on fitting numerical noise.
