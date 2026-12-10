@@ -164,18 +164,27 @@ def plot_iv(ax, df, label=None, style="o-", **kw):
     ax.set_ylabel("|J| (A/cm²)")
 
 
-fig, ax = plt.subplots(figsize=(6.5, 4))
+fig, (ax, ax_lin) = plt.subplots(1, 2, figsize=(13, 4))
 for dev in ["d0001", "d0002", "d0003", "d0004", "d0005"]:
-    g = comsol[comsol.device_id == dev]
+    g = comsol[comsol.device_id == dev].sort_values("V_V")
     p = g.iloc[0]
-    plot_iv(ax, g, f"Na={p.Na_cm3:.0e}, Nd={p.Nd_cm3:.0e}, τ={p.tau_s:.0e} s, T={p.T_K:.0f} K")
+    label = f"Na={p.Na_cm3:.0e}, Nd={p.Nd_cm3:.0e}, τ={p.tau_s:.0e} s, T={p.T_K:.0f} K"
+    plot_iv(ax, g, label)
+    ax_lin.plot(g.V_V, g.J_A_cm2, "o-", ms=3, label=label)
 ax.legend(fontsize=7)
-ax.set_title("COMSOL I–V curves of five diodes")
+ax.set_title("COMSOL I–V curves of five diodes (log scale)")
+ax_lin.set(xlabel="V (V)", ylabel="J (A/cm²)", xlim=(-0.5, 0.85), title="The same curves on a linear scale")
+fig.tight_layout()
 
 # %% [markdown]
 # **Observe:** the current changes by more than ten orders of magnitude. In forward bias it first grows
 # exponentially (a straight line in the log plot), then bends down at high current. In reverse bias it is tiny
 # and almost constant. Diodes with a short lifetime or a high temperature have a much larger reverse current.
+#
+# The **linear plot** is the one known from circuit theory: practically no current in reverse bias and below a
+# “threshold” of a few tenths of a volt, then a steep rise. The threshold is not a material constant – it is
+# simply the voltage at which the exponential becomes large on the chosen current scale. The log plot shows
+# what the linear plot hides: the reverse current and the exponential law at low forward bias.
 #
 # **Numerical resolution limit.** At the heavily doped contacts the current is the small difference of very
 # large drift and diffusion currents of the majority carriers. In double-precision arithmetic such a difference
@@ -670,6 +679,95 @@ fig.tight_layout()
 # errors of the network than the function values themselves – compare the two curves in (a).
 
 # %% [markdown]
+# ### Try it: explore the diode with the surrogate
+# Because the network answers in microseconds, it can redraw the I–V curve while you move a slider – something
+# the simulator could not do. Change the doping $N_A$, $N_D$, the lifetime $\tau$ and the temperature $T$ and
+# watch both plots. The grey dashed curve is the reference diode ($N_A=N_D=10^{16}\ \mathrm{cm^{-3}}$,
+# $\tau=1\ \mu\mathrm{s}$, 300 K). The button **Check with DEVSIM** simulates the current diode (a few seconds)
+# and adds the simulated points, so you can see where the network is right and where it is not.
+#
+# The sliders cover only the range of the training data: outside it the network would extrapolate.
+#
+# **Predict first, then check:**
+# 1. Which parameter shifts the forward “threshold” voltage in the linear plot the most? In which direction?
+# 2. How does the reverse current change when $\tau$ is ten times shorter? And when $T$ rises by 50 K?
+# 3. What happens to the current when you raise $N_A$ from $10^{16}$ to $10^{18}\ \mathrm{cm^{-3}}$ while keeping
+#    $N_D=10^{16}$? Which side of the junction then controls the current, according to the formula for $J_0$?
+
+# %%
+import ipywidgets as widgets
+from IPython.display import display
+
+V_EXPLORE = np.linspace(-2, 0.8, 281)
+REF = dict(Na=1e16, Nd=1e16, tau=1e-6, T=300.0)
+J_REF = model_A.predict_J(curve(REF["Na"], REF["Nd"], REF["tau"], REF["T"], V_EXPLORE))
+
+sl_Na = widgets.FloatLogSlider(value=1e16, base=10, min=15, max=18, step=0.05, description="N_A (cm⁻³)",
+                               readout_format=".1e", continuous_update=False)
+sl_Nd = widgets.FloatLogSlider(value=1e16, base=10, min=15, max=18, step=0.05, description="N_D (cm⁻³)",
+                               readout_format=".1e", continuous_update=False)
+sl_tau = widgets.FloatLogSlider(value=1e-6, base=10, min=-8, max=-5, step=0.05, description="τ (s)",
+                                readout_format=".1e", continuous_update=False)
+sl_T = widgets.FloatSlider(value=300, min=273, max=373, step=1, description="T (K)", continuous_update=False)
+sl_Vmax = widgets.FloatSlider(value=0.8, min=0.4, max=0.8, step=0.05, description="linear: V max",
+                              continuous_update=False)
+btn_check = widgets.Button(description="Check with DEVSIM", icon="check")
+for w in (sl_Na, sl_Nd, sl_tau, sl_T, sl_Vmax):
+    w.style.description_width = "90px"
+    w.layout.width = "330px"
+explorer_out = widgets.Output()
+devsim_points = {}  # parameters → simulated J at VOLTAGES, filled by the button
+
+
+def draw_explorer(*_):
+    p = (sl_Na.value, sl_Nd.value, sl_tau.value, sl_T.value)
+    J = model_A.predict_J(curve(*p, V_EXPLORE))
+    with explorer_out:
+        explorer_out.clear_output(wait=True)
+        fig, (ax_log, ax_lin) = plt.subplots(1, 2, figsize=(12, 4))
+        ax_log.semilogy(V_EXPLORE, np.abs(J_REF), "--", color="0.6", label="reference diode")
+        ax_log.semilogy(V_EXPLORE, np.abs(J), "r-", lw=2, label="DNN")
+        lin = (V_EXPLORE >= -0.5) & (V_EXPLORE <= sl_Vmax.value + 1e-9)
+        j_top = J[lin].max()
+        ax_lin.plot(V_EXPLORE[lin], J_REF[lin], "--", color="0.6", label="reference diode")
+        ax_lin.plot(V_EXPLORE[lin], J[lin], "r-", lw=2, label="DNN")
+        if p in devsim_points:
+            Js = devsim_points[p]
+            ax_log.semilogy(VOLTAGES, np.abs(Js), "ko", ms=4, label="DEVSIM")
+            sel = (VOLTAGES >= -0.5) & (VOLTAGES <= sl_Vmax.value + 1e-9)
+            ax_lin.plot(VOLTAGES[sel], Js[sel], "ko", ms=4, label="DEVSIM")
+            j_top = max(j_top, Js[sel].max())
+        ax_log.axhspan(1e-14, J_MIN, color="0.9", zorder=0, label="below resolution")
+        ax_log.set(xlabel="V (V)", ylabel="|J| (A/cm²)", ylim=(1e-12, 1e4), title="log scale")
+        ax_lin.axhline(0, color="k", lw=0.5)
+        ax_lin.set(xlabel="V (V)", ylabel="J (A/cm²)", title="linear scale")
+        ax_lin.set_ylim(top=1.1 * max(j_top, 1e-12))
+        for a in (ax_log, ax_lin):
+            a.legend(fontsize=8, loc="upper left")
+        fig.suptitle(f"N_A = {p[0]:.1e} cm⁻³, N_D = {p[1]:.1e} cm⁻³, τ = {p[2]:.1e} s, T = {p[3]:.0f} K",
+                     fontsize=10)
+        fig.tight_layout()
+        plt.show()
+
+
+def check_with_devsim(_):
+    p = (sl_Na.value, sl_Nd.value, sl_tau.value, sl_T.value)
+    btn_check.disabled, btn_check.description = True, "simulating …"
+    try:
+        devsim_points[p] = np.asarray(simulate_diode(*p, VOLTAGES))
+    finally:
+        btn_check.disabled, btn_check.description = False, "Check with DEVSIM"
+    draw_explorer()
+
+
+for w in (sl_Na, sl_Nd, sl_tau, sl_T, sl_Vmax):
+    w.observe(draw_explorer, names="value")
+btn_check.on_click(check_with_devsim)
+display(widgets.VBox([widgets.HBox([widgets.VBox([sl_Na, sl_Nd, sl_tau]), widgets.VBox([sl_T, sl_Vmax, btn_check])]),
+                      explorer_out]))
+draw_explorer()
+
+# %% [markdown]
 # ## 11 Summary and questions
 #
 # * A device simulator solves the drift–diffusion equations with finite volumes, Newton's method and bias
@@ -688,3 +786,9 @@ fig.tight_layout()
 #    how the errors change.
 # 4. What happens to the prediction for a temperature outside the training range, e.g. 450 K? Try it with
 #    `model_A.predict_J(curve(1e16, 1e16, 1e-6, 450.0, V))` and explain the result.
+#
+# ## Useful links and literature
+# * P. Hadley: *Physics of Semiconductor Devices* – online lecture notes, TU Graz:
+#   <https://lampz.tugraz.at/~hadley/psd/outline/outline.php>
+# * C. Honsberg, S. Bowden: *PVEducation* – formation of a pn junction:
+#   <https://www.pveducation.org/pvcdrom/pn-junctions/formation-of-a-pn-junction>
