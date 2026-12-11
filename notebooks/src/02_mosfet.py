@@ -53,15 +53,11 @@
 # doped n⁺ regions, the **source** and the **drain**. Between them, a **gate** electrode is separated from the
 # silicon by a thin oxide of thickness $t_{ox}$. The gate length is $L_g$.
 #
-# ```
-#                  gate (V_G)
-#                ┌───────────┐
-#   source (0 V) │   oxide   │ drain (V_D)
-#   ──┬────────┬─┴───────────┴─┬────────┬──
-#     │   n+   │   channel     │   n+   │      ← junction depth x_j
-#     └────────┘  p-type, N_A  └────────┘
-#                   substrate (0 V)
-# ```
+# ![Cross-section of an n-channel MOSFET](https://raw.githubusercontent.com/zemenja1/ppsr-ai-svs/main/notebooks/figures/mosfet_sketch.png)
+#
+# *Cross-section of an n-channel MOSFET. The voltages are measured against the source, which is grounded:
+# $V_{GS}$ at the gate, $V_{DS}$ at the drain and $V_{BS}$ at the base (body, substrate). In this notebook
+# $V_{BS} = 0$, and we write simply $V_G = V_{GS}$ and $V_D = V_{DS}$.*
 #
 # **How it works.** A positive gate voltage pushes holes away from the surface and attracts electrons. When
 # $V_G$ exceeds the **threshold voltage** $V_{th}$, a thin layer of electrons (the *inversion layer*, or
@@ -722,3 +718,27 @@ print(f"COMSOL: {t_sim:.0f} s per device (51 bias points, 3 CPU cores), "
 #    mobility decreased with temperature, as it does in real silicon?
 # 5. Evaluate model F for a gate length of 0.3 µm (outside the training range). Is the result plausible?
 #    What would you expect physically for such a short channel?
+
+# %% [markdown]
+# ## 9 Task: the transistor in saturation
+# Use the tier 1 data (`grid`) and the results of Section 5. The task needs only reading the data, a few lines
+# of NumPy (`np.gradient`, `np.polyfit`) and plotting – write the code with the help of Gemini, but check each
+# result against the formulas of Section 2.
+#
+# 1. **Threshold voltage from saturation.** In saturation the square-law model gives
+#    $\sqrt{I_D} = \sqrt{k/2}\,(V_G - V_{th})$: a straight line in $V_G$. Plot $\sqrt{I_D}$ versus $V_G$ at
+#    $V_D = 5$ V, fit a straight line to the points with $V_G \ge 2$ V and read $V_{th}$ from its intersection
+#    with the $V_G$ axis. Compare it with the value extracted at $V_D = 10$ mV in Section 5.2.
+# 2. **Transconductance.** Compute $g_m = \partial I_D/\partial V_G$ at $V_D = 5$ V and plot it versus $V_G$
+#    together with the square-law prediction $g_m = k(V_G - V_{th})$, using the fitted `k_fit` and `vth_fit` of
+#    Section 5.3. Where do they agree, and where not? (Watch out: what does `np.gradient` do at the last point?)
+# 3. **Saturation voltage.** For $V_G$ = 2, 3, 4 and 5 V compute the output conductance
+#    $g_d = \partial I_D/\partial V_D$ and plot $g_d/g_d(V_D \to 0)$ versus $V_D$. Mark the square-law saturation
+#    voltage $V_{D,sat} = V_G - V_{th}$ in the same plot. Does the simulated transistor saturate earlier or later
+#    than the square law predicts? (Hint: the body effect mentioned in Section 5.3.)
+# 4. **Intrinsic gain.** A single-transistor amplifier biased at $V_G = 3$ V, $V_D = 5$ V has the voltage gain
+#    $|A_v| = g_m/g_d$. Compute it from the data. What would the square-law model predict for $g_d$ in saturation,
+#    and therefore for the gain?
+#
+# Hand in the plots and a short answer (one or two sentences) to each question.
+
