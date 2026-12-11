@@ -1205,7 +1205,7 @@ draw_explorer()
 # $$\int_0^W \alpha_n(x)\,\exp\!\left(-\int_x^W\bigl[\alpha_n(x') - \alpha_p(x')\bigr]\,dx'\right)dx = 1 .$$
 # (For equal coefficients $\alpha_n = \alpha_p = \alpha$ this reduces to $\int_0^W\alpha\,dx = 1$: one new pair per
 # carrier crossing the region.) The drift–diffusion model of this notebook does **not** contain impact
-# ionization, so the simulated current does not show the breakdown. Instead you compute the field $E(x)$ with
+# ionization, so the simulated current does not show the breakdown. Instead we compute the field $E(x)$ with
 # DEVSIM at a given reverse bias and evaluate the integral as a post-processing step; $V_{BR}$ is the reverse
 # voltage at which the integral reaches 1.
 #
@@ -1214,28 +1214,138 @@ draw_explorer()
 # (Sze) gives
 # $$V_{BR} \approx 60\left(\frac{E_g}{1.1\ \mathrm{eV}}\right)^{3/2}\left(\frac{N_D}{10^{16}\ \mathrm{cm^{-3}}}\right)^{-3/4}\ \mathrm{V}.$$
 #
+# **Multiplication and the reverse current.** Below breakdown the reverse current is multiplied by the factor
+# $$M = \frac{1}{1 - I_{ion}},$$
+# where $I_{ion}$ is the left-hand side of the breakdown condition (the ionization integral). $M$ grows without
+# limit as $I_{ion}\to 1$; multiplying the simulated reverse current by $M$ gives the I–V curve with the
+# avalanche breakdown.
+#
+# **Worked example: one diode.** The code below does the whole analysis for a p⁺n diode with
+# $N_A = 10^{18}\ \mathrm{cm^{-3}}$, $N_D = 10^{16}\ \mathrm{cm^{-3}}$ and an n region of width $w_n = 5\ \mu$m:
+# 1. it builds a longer device (the junction in the middle, so the total length is $2w_n$) with a mesh that
+#    is still fine at the junction, and ramps the reverse bias up to `V_max` in `n_steps` steps, storing the
+#    potential $\psi(x)$ at every step;
+# 2. computes the field $E = -d\psi/dx$ and the ionization integral at every bias;
+# 3. finds $V_{BR}$ by interpolating $\ln I_{ion}$ to zero, i.e. $I_{ion} = 1$.
+
+# %%
+# --- impact ionization coefficients of silicon (van Overstraeten and de Man), E in V/cm
+def alpha_n(E):
+    E = np.maximum(np.abs(E), 1.0)
+    return 7.03e5 * np.exp(-1.231e6 / E)
+
+
+def alpha_p(E):
+    E = np.maximum(np.abs(E), 1.0)
+    return np.where(E < 4e5, 1.582e6 * np.exp(-2.036e6 / E), 6.71e5 * np.exp(-1.693e6 / E))
+
+
+def ionization_integral(x, E):
+    """Breakdown integral  ∫ αn exp(-∫_x^W (αn - αp) dx') dx  over the whole device (x in cm, E in V/cm).
+    Outside the depletion region α ≈ 0, so integrating over the whole device is the same as over 0…W."""
+    an, ap = alpha_n(E), alpha_p(E)
+    d = an - ap
+    cum = np.concatenate([[0.0], np.cumsum(0.5 * (d[1:] + d[:-1]) * np.diff(x))])  # ∫_0^x (αn - αp)
+    inner = cum[-1] - cum                                                           # ∫_x^W (αn - αp)
+    return np.trapezoid(an * np.exp(-inner), x)
+
+
+def breakdown_analysis(Na, Nd, w_n, V_max, n_steps=40, tau=1e-6, T=300.0):
+    """Reverse-bias sweep of a p+n diode with an n region of width w_n (cm) up to V_max (V).
+    Returns a dict with the reverse voltages, current densities, ionization integrals, field profiles
+    and the breakdown voltage (where the integral reaches 1)."""
+    global LENGTH
+    length_saved = LENGTH
+    LENGTH = 2 * w_n  # create_diode_device puts the junction in the middle
+    try:
+        V_rev = np.linspace(V_max / n_steps, V_max, n_steps)
+        prof_bd = {}
+        J = simulate_diode(Na, Nd, tau, T, -V_rev, h_contact=w_n / 200, profiles=prof_bd)
+    finally:
+        LENGTH = length_saved
+    fields, I_ion, J_gen = [], [], []
+    ni = n_intrinsic(T)
+    for v in -V_rev:
+        x, psi, n, p = (prof_bd[v][k] for k in ("x", "psi", "n", "p"))
+        E = -np.gradient(psi, x)
+        fields.append((x - w_n, E))  # x measured from the junction
+        I_ion.append(ionization_integral(x, E))
+        # reverse current = generation in the device, q ∫ (-R) dx with the SRH rate of Section 1
+        R = (n * p - ni ** 2) / (tau * (n + ni) + tau * (p + ni))
+        J_gen.append(-Q * np.trapezoid(R, x))
+    I_ion, J_gen = np.array(I_ion), np.array(J_gen)
+    if I_ion[-1] < 1:
+        raise ValueError(f"no breakdown up to {V_max} V – increase V_max")
+    k = np.argmax(I_ion >= 1)
+    V_BR = np.interp(0.0, np.log([I_ion[k - 1], I_ion[k]]), [V_rev[k - 1], V_rev[k]])
+    return {"Na": Na, "Nd": Nd, "w_n": w_n, "V_rev": V_rev, "J": -J, "J_gen": J_gen, "I_ion": I_ion, "fields": fields,
+            "V_BR": V_BR, "k_BR": k}
+
+
+def summarize(r):
+    """Breakdown voltage, maximum field and depletion width at breakdown (interpolated between the bias steps)."""
+    E_max = np.array([np.abs(E).max() for _, E in r["fields"]])
+    W = np.array([np.ptp(x[np.abs(E) > 0.01 * np.abs(E).max()]) for x, E in r["fields"]])
+    return {"V_BR (V)": r["V_BR"], "E_max at V_BR (V/cm)": np.interp(r["V_BR"], r["V_rev"], E_max),
+            "W at V_BR (µm)": np.interp(r["V_BR"], r["V_rev"], W) * 1e4}
+
+
+t0 = time.time()
+diode_A = breakdown_analysis(Na=1e18, Nd=1e16, w_n=5e-4, V_max=70.0)
+print(f"simulation: {time.time() - t0:.0f} s")
+print({k: f"{v:.3g}" for k, v in summarize(diode_A).items()})
+
+r = diode_A
+fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(16, 4.2))
+for i in range(4, len(r["V_rev"]), 5):
+    x, E = r["fields"][i]
+    ax1.plot(x * 1e4, np.abs(E), label=f"{r['V_rev'][i]:.0f} V")
+ax1.set(xlabel="x from the junction (µm)", ylabel="|E| (V/cm)", xlim=(-0.5, 4), title="Field profile at reverse bias")
+ax1.legend(fontsize=7)
+ax2.semilogy(r["V_rev"], r["I_ion"], "o-", ms=3)
+ax2.axhline(1, color="k", lw=0.8)
+ax2.axvline(r["V_BR"], color="r", ls="--", label=f"V_BR = {r['V_BR']:.1f} V")
+ax2.set(xlabel="reverse voltage (V)", ylabel="ionization integral", title="Breakdown condition")
+ax2.legend()
+below = r["I_ion"] < 0.99
+ax3.semilogy(r["V_rev"], r["J_gen"], "k--", label="generation current q∫G dx (no impact ionization)")
+ax3.semilogy(r["V_rev"][below], r["J_gen"][below] / (1 - r["I_ion"][below]), "r-", label="× M = 1/(1 − I_ion)")
+ax3.axvline(r["V_BR"], color="r", ls=":")
+ax3.set(xlabel="reverse voltage (V)", ylabel="|J| (A/cm²)", title="Reverse I–V with avalanche multiplication")
+ax3.legend(fontsize=8)
+fig.suptitle("Diode A: N_A = 1e18 cm⁻³, N_D = 1e16 cm⁻³, w_n = 5 µm")
+fig.tight_layout()
+
+# %% [markdown]
+# **Check:** the result agrees with the rule of thumb above within ~10 %, and the depletion region at breakdown
+# is narrower than the n region – no punch-through.
+#
+# **Why the reverse current is computed from the generation rate.** The reverse current of this diode is
+# about $10^{-7}\ \mathrm{A/cm^2}$ – right at the resolution limit of the contact current (Section 4), which
+# therefore comes out as a noisy staircase. Because in steady state every generated electron–hole pair leaves
+# through the contacts, the same current can be computed accurately as the integral of the generation rate over
+# the device,
+# $J = q\int(-R)\,dx$; the dictionary entry `J` (the contact current) is kept only for comparison. The
+# generation current grows as $\sqrt{V}$, like the depletion width – as $J_{\mathrm{gen}}\approx qn_iW/(2\tau)$ predicts.
+#
 # **What to do**
-# 1. Build a p⁺n diode with $N_A = 10^{18}\ \mathrm{cm^{-3}}$ and $N_D = 10^{15}$ and $10^{16}\ \mathrm{cm^{-3}}$
-#    ($\tau = 1\ \mu$s, 300 K). Estimate first, with the depletion approximation, how wide the depletion region
-#    will be at breakdown, and make the n region of the device longer than that – otherwise the depletion region
-#    reaches the contact (*punch-through*).
-# 2. Ramp the reverse bias in steps up to a few hundred volts. At each step read the electric field along the
-#    device (DEVSIM: the edge model `ElectricField`, or $E = -d\psi/dx$ from the node values of `Potential`).
-# 3. Evaluate the ionization integral at each bias and find $V_{BR}$ by interpolation.
-# 4. Compare your $V_{BR}$ with the analytic rule; plot $E(x)$ at breakdown and report $E_{max}$ and $W$.
-# 5. *Bonus – punch-through design:* shorten the n region of the $10^{15}\ \mathrm{cm^{-3}}$ diode to 10 µm. What
-#    happens to the field profile and to $V_{BR}$? What does the designer gain in exchange?
+# 1. **Diode B:** repeat the analysis for $N_D = 10^{15}\ \mathrm{cm^{-3}}$ and an n region of $w_n = 25\ \mu$m.
+#    Before you run it, estimate $V_{BR}$ from the rule of thumb and the depletion width at breakdown, and
+#    choose `V_max` so that the sweep goes a little beyond breakdown. (The simulation takes about a minute.)
+# 2. Report $V_{BR}$, the maximum field $E_{max}$ and the depletion width $W$ at breakdown for both diodes, and
+#    compare $V_{BR}$ with the rule of thumb.
+# 3. Make **one figure comparing the two diodes**: (a) the reverse I–V curves including the avalanche
+#    multiplication, (b) the field profiles $|E(x)|$ at breakdown, plotted against the position from the junction.
+# 4. Diode B breaks down at a **lower** maximum field than diode A. Explain why, using the ionization integral:
+#    what does a wider depletion region do to $\int\alpha\,dx$? Why can't a power diode simply be designed for
+#    the field of diode A over a long distance?
+# 5. *Bonus – punch-through:* shorten the n region of diode B to $w_n = 10\ \mu$m. How do the field profile and
+#    $V_{BR}$ change? Why are real high-voltage diodes nevertheless often built this way? (Hint: forward-bias
+#    resistance of the n region.)
 #
-# **Numerical pitfalls you will meet** (part of the task – describe how you solved them):
-# * the default 5 µm device is far too short, and its mesh too coarse or too fine for a longer device – adapt
-#   `LENGTH` and the mesh spacing;
-# * Newton's method needs small bias steps at high voltage;
-# * $\alpha$ depends exponentially on $E$: the peak field at the junction must be resolved by the mesh, and the
-#   result must not change when you refine the mesh or the bias step – show that it does not;
-# * the surrogate network cannot help here – these voltages are far outside its training data.
-#
-# **Expected order of magnitude:** a few hundred volts for $N_D = 10^{15}\ \mathrm{cm^{-3}}$, a few tens of volts
-# for $10^{16}\ \mathrm{cm^{-3}}$.
+# **Things to watch:** keep the reverse-bias step small enough that $V_{BR}$ does not change when you double
+# `n_steps`, and remember that the voltage is applied to the anode – reverse bias is a *negative* anode voltage
+# (`breakdown_analysis` takes care of the sign for you).
 
 # %% [markdown]
 # ## Useful links and literature
