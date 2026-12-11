@@ -21,16 +21,16 @@
 # 1. Recall the physics of a silicon pn junction and the equations a device simulator solves.
 # 2. Explore a dataset of 500 simulated diodes computed with **COMSOL Multiphysics** (provided by the teacher).
 # 3. Simulate diodes yourself with the open-source simulator **DEVSIM** and check that it agrees with COMSOL.
-# 4. Generate your own dataset of diodes with DEVSIM.
-# 5. Use a **deep neural network (DNN)** that predicts the diode current from the design parameters –
+# 4. Use a **deep neural network (DNN)** that predicts the diode current from the design parameters –
 #    a *surrogate model* that is thousands of times faster than the simulator. It was trained on the COMSOL
 #    data; the trained weights are loaded from GitHub, and you can repeat the training yourself.
-# 6. Test the network on your DEVSIM diodes and check whether it learned physically sensible behaviour.
+# 5. Check whether the network learned physically sensible behaviour and explore the diode with it.
 #
 # **This version: you draw the plots yourself.** All simulations and the network training run as in
 # notebook 01, but the plots are not drawn automatically. Wherever a plot belongs, a text cell
 # starting with **▶ Plot it yourself** contains the plotting code: add a new code cell below it,
-# copy the code in and run it. (The figures computed in COMSOL are shown as images, as in 01.)
+# copy the code in and run it. (The figures computed in COMSOL are shown as images, as in 01, and the
+# interactive explorer with the sliders at the end of Section 8 runs as it is.)
 #
 # **How to work with this notebook:** run the cells from top to bottom (`Shift+Enter`). The whole
 # notebook runs in about 5–8 minutes on the free Colab CPU (most of it is the DEVSIM simulations); no GPU is
@@ -154,7 +154,6 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import torch
-from scipy.stats import qmc
 
 plt.rcParams.update({"figure.dpi": 110, "axes.grid": True, "grid.alpha": 0.3})
 rng = np.random.default_rng(1)
@@ -834,42 +833,7 @@ print(pd.DataFrame({"E_g (eV)": EG_VALUES, "V_on DEVSIM (V)": V_on_sim, "V_on fo
 # $E_g$ stay one-to-one?
 
 # %% [markdown]
-# ## 6 Your own DEVSIM dataset
-#
-# We sample `N_DIODES` new diodes by Latin hypercube sampling in the same parameter ranges and simulate them.
-# This takes a few minutes (about 2–3 s per diode). In Section 8 these diodes test the network on data from a
-# second simulator; the same code would also produce a training dataset if you had no COMSOL.
-
-# %%
-N_DIODES = 80
-sampler = qmc.LatinHypercube(d=4, seed=7)
-u = sampler.random(N_DIODES)
-params = pd.DataFrame({
-    "Na_cm3": 10 ** (15 + 3 * u[:, 0]),
-    "Nd_cm3": 10 ** (15 + 3 * u[:, 1]),
-    "tau_s": 10 ** (-8 + 3 * u[:, 2]),
-    "T_K": 273.15 + 100 * u[:, 3],
-})
-params["device_id"] = [f"s{i + 1:04d}" for i in range(N_DIODES)]
-
-t0 = time.time()
-curves = []
-for i, p in params.iterrows():
-    try:
-        J = simulate_diode(p.Na_cm3, p.Nd_cm3, p.tau_s, p.T_K, VOLTAGES)
-    except Exception as err:  # keep going if a diode does not converge
-        print(f"{p.device_id} failed: {err}")
-        continue
-    curves.append(pd.DataFrame({"device_id": p.device_id, "Na_cm3": p.Na_cm3, "Nd_cm3": p.Nd_cm3,
-                                "tau_s": p.tau_s, "T_K": p.T_K, "V_V": VOLTAGES, "J_A_cm2": J}))
-    if (i + 1) % 20 == 0:
-        print(f"{i + 1}/{N_DIODES} diodes, {time.time() - t0:.0f} s")
-devsim_data = pd.concat(curves, ignore_index=True)
-devsim_data.to_csv("devsim_diodes.csv", index=False)
-print(f"{devsim_data.device_id.nunique()} diodes simulated in {time.time() - t0:.0f} s, saved to devsim_diodes.csv")
-
-# %% [markdown]
-# ## 7 Training a neural-network surrogate
+# ## 6 Training a neural-network surrogate
 #
 # ### Inputs and output
 # * **Inputs** $x$: $\log_{10}N_A$, $\log_{10}N_D$, $\log_{10}\tau$, $T/300\,\mathrm{K}$, $V$ and $qV/k_BT$.
@@ -896,8 +860,9 @@ print(f"{devsim_data.device_id.nunique()} diodes simulated in {time.time() - t0:
 #
 # Training takes about 4 minutes on a laptop and 10 minutes on the Colab CPU. To save time in class, the notebook
 # **loads the trained weights** of exactly this network from GitHub; they were obtained by running
-# `train_surrogate` below with the same data split and random seed. Set `TRAIN_MODEL_A = True` in the next
-# code cell to repeat the training yourself – the result is the same network.
+# `train_surrogate` below with the same data split and random seed. The switch `WEIGHTS` in the next code cell
+# decides where the weights come from: `"github"` (default) reads them from GitHub, `"train"` trains the network
+# on the COMSOL dataset – the result is the same network.
 
 # %%
 J_SCALE = 1e-8  # A/cm², scale of the asinh target transformation
@@ -992,15 +957,18 @@ def errors(model, df):
 # ### Model A: trained on the COMSOL data
 
 # %%
-TRAIN_MODEL_A = False  # True: train the network yourself (about 4 min on a laptop, 10 min in Colab)
+# Switch: where the weights of the trained network come from
+#   "github" – read the weights from a file on GitHub (default, takes a second)
+#   "train"  – train the network on the COMSOL dataset (about 4 min on a laptop, 10 min in Colab)
+WEIGHTS = "github"
 MODEL_A_URL = "https://raw.githubusercontent.com/zemenja1/ppsr-ai-svs/main/notebooks/models/pn_diode_model_A.pt"
 
 c_train, c_val, c_test = split_by_device(comsol)
 print(f"COMSOL diodes: {c_train.device_id.nunique()} train, {c_val.device_id.nunique()} validation, "
       f"{c_test.device_id.nunique()} test")
-if TRAIN_MODEL_A:
+if WEIGHTS == "train":
     model_A, hist_A = train_surrogate(c_train, c_val)
-else:
+elif WEIGHTS == "github":
     import urllib.request
     path = os.environ.get("PPSR_MODEL_A", MODEL_A_URL)
     if path.startswith("http"):
@@ -1010,6 +978,8 @@ else:
     model_A.load_state_dict(saved["state_dict"])
     hist_A = saved["history"].numpy()
     print("trained weights loaded from", "GitHub" if path == "pn_diode_model_A.pt" else path)
+else:
+    raise ValueError('WEIGHTS must be "github" or "train"')
 
 
 # %% [markdown]
@@ -1063,26 +1033,7 @@ pd.Series(errors(model_A, c_test)).to_frame("model A on COMSOL test diodes").sty
 # $|J|\ge J_\mathrm{min}$.
 
 # %% [markdown]
-# ## 8 COMSOL data versus your DEVSIM data
-#
-# Model A has never seen a DEVSIM diode, so all your diodes from Section 6 can serve as test diodes. We compare
-# its errors on the COMSOL test diodes and on the DEVSIM diodes.
-
-# %%
-table = pd.DataFrame({
-    "model A → COMSOL test diodes": errors(model_A, c_test),
-    "model A → your DEVSIM diodes": errors(model_A, devsim_data),
-}).T
-table.style.format("{:.2%}")
-
-# %% [markdown]
-# **Things to notice:**
-# * Both simulators solve the same physical model, so a network trained on one should work on the other.
-#   If the error on the DEVSIM diodes is similar to the error on the COMSOL test diodes, the difference between
-#   the simulators is smaller than the error of the network itself.
-
-# %% [markdown]
-# ## 9 Speed: simulator versus surrogate
+# ## 7 Speed: simulator versus surrogate
 
 # %%
 n_curves = 1000
@@ -1102,7 +1053,7 @@ print(f"DEVSIM: {t_sim * 1e3:.0f} ms per I–V curve, DNN: {t_dnn * 1e6:.1f} µs
       f"→ about {t_sim / t_dnn:,.0f}× faster")
 
 # %% [markdown]
-# ## 10 Did the network learn physics?
+# ## 8 Did the network learn physics?
 #
 # A small prediction error does not guarantee physically sensible behaviour. We test two predictions of
 # Section 1 on a diode with $N_A=N_D=10^{16}\ \mathrm{cm^{-3}}$ and $\tau=1\ \mu\mathrm{s}$.
@@ -1163,87 +1114,81 @@ J_T_dnn = model_A.predict_J(curve(1e16, 1e16, 1e-6, t_fine, 0.4))
 # 3. What happens to the current when you raise $N_A$ from $10^{16}$ to $10^{18}\ \mathrm{cm^{-3}}$ while keeping
 #    $N_D=10^{16}$? Which side of the junction then controls the current, according to the formula for $J_0$?
 
-# %% [markdown]
-# **▶ Plot it yourself.** Add a new code cell below this text cell (move the mouse just below this cell and click **+ Code**, or use *Insert → Code cell*), copy the code below into it and run it with `Shift+Enter`.
-#
-# The code is longer than the others: it creates the sliders, the button and the function that redraws the two plots. Copy all of it into one code cell.
-#
-# ```python
-# import ipywidgets as widgets
-# from IPython.display import display
-#
-# V_EXPLORE = np.linspace(-2, 0.8, 281)
-# REF = dict(Na=1e16, Nd=1e16, tau=1e-6, T=300.0)
-# J_REF = model_A.predict_J(curve(REF["Na"], REF["Nd"], REF["tau"], REF["T"], V_EXPLORE))
-#
-# sl_Na = widgets.FloatLogSlider(value=1e16, base=10, min=15, max=18, step=0.05, description="N_A (cm⁻³)",
-#                                readout_format=".1e", continuous_update=False)
-# sl_Nd = widgets.FloatLogSlider(value=1e16, base=10, min=15, max=18, step=0.05, description="N_D (cm⁻³)",
-#                                readout_format=".1e", continuous_update=False)
-# sl_tau = widgets.FloatLogSlider(value=1e-6, base=10, min=-8, max=-5, step=0.05, description="τ (s)",
-#                                 readout_format=".1e", continuous_update=False)
-# sl_T = widgets.FloatSlider(value=300, min=273, max=373, step=1, description="T (K)", continuous_update=False)
-# sl_Vmax = widgets.FloatSlider(value=0.8, min=0.4, max=0.8, step=0.05, description="linear: V max",
-#                               continuous_update=False)
-# btn_check = widgets.Button(description="Check with DEVSIM", icon="check")
-# for w in (sl_Na, sl_Nd, sl_tau, sl_T, sl_Vmax):
-#     w.style.description_width = "90px"
-#     w.layout.width = "330px"
-# explorer_out = widgets.Output()
-# devsim_points = {}  # parameters → simulated J at VOLTAGES, filled by the button
-#
-#
-# def draw_explorer(*_):
-#     p = (sl_Na.value, sl_Nd.value, sl_tau.value, sl_T.value)
-#     J = model_A.predict_J(curve(*p, V_EXPLORE))
-#     with explorer_out:
-#         explorer_out.clear_output(wait=True)
-#         fig, (ax_log, ax_lin) = plt.subplots(1, 2, figsize=(12, 4))
-#         ax_log.semilogy(V_EXPLORE, np.abs(J_REF), "--", color="0.6", label="reference diode")
-#         ax_log.semilogy(V_EXPLORE, np.abs(J), "r-", lw=2, label="DNN")
-#         lin = (V_EXPLORE >= -0.5) & (V_EXPLORE <= sl_Vmax.value + 1e-9)
-#         j_top = J[lin].max()
-#         ax_lin.plot(V_EXPLORE[lin], J_REF[lin], "--", color="0.6", label="reference diode")
-#         ax_lin.plot(V_EXPLORE[lin], J[lin], "r-", lw=2, label="DNN")
-#         if p in devsim_points:
-#             Js = devsim_points[p]
-#             ax_log.semilogy(VOLTAGES, np.abs(Js), "ko", ms=4, label="DEVSIM")
-#             sel = (VOLTAGES >= -0.5) & (VOLTAGES <= sl_Vmax.value + 1e-9)
-#             ax_lin.plot(VOLTAGES[sel], Js[sel], "ko", ms=4, label="DEVSIM")
-#             j_top = max(j_top, Js[sel].max())
-#         ax_log.axhspan(1e-14, J_MIN, color="0.9", zorder=0, label="below resolution")
-#         ax_log.set(xlabel="V (V)", ylabel="|J| (A/cm²)", ylim=(1e-12, 1e4), title="log scale")
-#         ax_lin.axhline(0, color="k", lw=0.5)
-#         ax_lin.set(xlabel="V (V)", ylabel="J (A/cm²)", title="linear scale")
-#         ax_lin.set_ylim(top=1.1 * max(j_top, 1e-12))
-#         for a in (ax_log, ax_lin):
-#             a.legend(fontsize=8, loc="upper left")
-#         fig.suptitle(f"N_A = {p[0]:.1e} cm⁻³, N_D = {p[1]:.1e} cm⁻³, τ = {p[2]:.1e} s, T = {p[3]:.0f} K",
-#                      fontsize=10)
-#         fig.tight_layout()
-#         plt.show()
-#
-#
-# def check_with_devsim(_):
-#     p = (sl_Na.value, sl_Nd.value, sl_tau.value, sl_T.value)
-#     btn_check.disabled, btn_check.description = True, "simulating …"
-#     try:
-#         devsim_points[p] = np.asarray(simulate_diode(*p, VOLTAGES))
-#     finally:
-#         btn_check.disabled, btn_check.description = False, "Check with DEVSIM"
-#     draw_explorer()
-#
-#
-# for w in (sl_Na, sl_Nd, sl_tau, sl_T, sl_Vmax):
-#     w.observe(draw_explorer, names="value")
-# btn_check.on_click(check_with_devsim)
-# display(widgets.VBox([widgets.HBox([widgets.VBox([sl_Na, sl_Nd, sl_tau]), widgets.VBox([sl_T, sl_Vmax, btn_check])]),
-#                       explorer_out]))
-# draw_explorer()
-# ```
+# %%
+import ipywidgets as widgets
+from IPython.display import display
+
+V_EXPLORE = np.linspace(-2, 0.8, 281)
+REF = dict(Na=1e16, Nd=1e16, tau=1e-6, T=300.0)
+J_REF = model_A.predict_J(curve(REF["Na"], REF["Nd"], REF["tau"], REF["T"], V_EXPLORE))
+
+sl_Na = widgets.FloatLogSlider(value=1e16, base=10, min=15, max=18, step=0.05, description="N_A (cm⁻³)",
+                               readout_format=".1e", continuous_update=False)
+sl_Nd = widgets.FloatLogSlider(value=1e16, base=10, min=15, max=18, step=0.05, description="N_D (cm⁻³)",
+                               readout_format=".1e", continuous_update=False)
+sl_tau = widgets.FloatLogSlider(value=1e-6, base=10, min=-8, max=-5, step=0.05, description="τ (s)",
+                                readout_format=".1e", continuous_update=False)
+sl_T = widgets.FloatSlider(value=300, min=273, max=373, step=1, description="T (K)", continuous_update=False)
+sl_Vmax = widgets.FloatSlider(value=0.8, min=0.4, max=0.8, step=0.05, description="linear: V max",
+                              continuous_update=False)
+btn_check = widgets.Button(description="Check with DEVSIM", icon="check")
+for w in (sl_Na, sl_Nd, sl_tau, sl_T, sl_Vmax):
+    w.style.description_width = "90px"
+    w.layout.width = "330px"
+explorer_out = widgets.Output()
+devsim_points = {}  # parameters → simulated J at VOLTAGES, filled by the button
+
+
+def draw_explorer(*_):
+    p = (sl_Na.value, sl_Nd.value, sl_tau.value, sl_T.value)
+    J = model_A.predict_J(curve(*p, V_EXPLORE))
+    with explorer_out:
+        explorer_out.clear_output(wait=True)
+        fig, (ax_log, ax_lin) = plt.subplots(1, 2, figsize=(12, 4))
+        ax_log.semilogy(V_EXPLORE, np.abs(J_REF), "--", color="0.6", label="reference diode")
+        ax_log.semilogy(V_EXPLORE, np.abs(J), "r-", lw=2, label="DNN")
+        lin = (V_EXPLORE >= -0.5) & (V_EXPLORE <= sl_Vmax.value + 1e-9)
+        j_top = J[lin].max()
+        ax_lin.plot(V_EXPLORE[lin], J_REF[lin], "--", color="0.6", label="reference diode")
+        ax_lin.plot(V_EXPLORE[lin], J[lin], "r-", lw=2, label="DNN")
+        if p in devsim_points:
+            Js = devsim_points[p]
+            ax_log.semilogy(VOLTAGES, np.abs(Js), "ko", ms=4, label="DEVSIM")
+            sel = (VOLTAGES >= -0.5) & (VOLTAGES <= sl_Vmax.value + 1e-9)
+            ax_lin.plot(VOLTAGES[sel], Js[sel], "ko", ms=4, label="DEVSIM")
+            j_top = max(j_top, Js[sel].max())
+        ax_log.axhspan(1e-14, J_MIN, color="0.9", zorder=0, label="below resolution")
+        ax_log.set(xlabel="V (V)", ylabel="|J| (A/cm²)", ylim=(1e-12, 1e4), title="log scale")
+        ax_lin.axhline(0, color="k", lw=0.5)
+        ax_lin.set(xlabel="V (V)", ylabel="J (A/cm²)", title="linear scale")
+        ax_lin.set_ylim(top=1.1 * max(j_top, 1e-12))
+        for a in (ax_log, ax_lin):
+            a.legend(fontsize=8, loc="upper left")
+        fig.suptitle(f"N_A = {p[0]:.1e} cm⁻³, N_D = {p[1]:.1e} cm⁻³, τ = {p[2]:.1e} s, T = {p[3]:.0f} K",
+                     fontsize=10)
+        fig.tight_layout()
+        plt.show()
+
+
+def check_with_devsim(_):
+    p = (sl_Na.value, sl_Nd.value, sl_tau.value, sl_T.value)
+    btn_check.disabled, btn_check.description = True, "simulating …"
+    try:
+        devsim_points[p] = np.asarray(simulate_diode(*p, VOLTAGES))
+    finally:
+        btn_check.disabled, btn_check.description = False, "Check with DEVSIM"
+    draw_explorer()
+
+
+for w in (sl_Na, sl_Nd, sl_tau, sl_T, sl_Vmax):
+    w.observe(draw_explorer, names="value")
+btn_check.on_click(check_with_devsim)
+display(widgets.VBox([widgets.HBox([widgets.VBox([sl_Na, sl_Nd, sl_tau]), widgets.VBox([sl_T, sl_Vmax, btn_check])]),
+                      explorer_out]))
+draw_explorer()
 
 # %% [markdown]
-# ## 11 Summary and questions
+# ## 9 Summary and questions
 #
 # * A device simulator solves the drift–diffusion equations with finite volumes, Newton's method and bias
 #   ramping. Two independent simulators (COMSOL and DEVSIM) solving the same model agree closely.
@@ -1258,13 +1203,13 @@ J_T_dnn = model_A.predict_J(curve(1e16, 1e16, 1e-6, t_fine, 0.4))
 # 2. Which input parameter range would you extend if you wanted to use the surrogate for power diodes?
 #    What would you have to check in the simulator first?
 # 3. How much do the errors of model A change when you train it on half of the COMSOL training diodes?
-#    (Set `TRAIN_MODEL_A = True` and pass a smaller `c_train` to `train_surrogate`.)
+#    (Set `WEIGHTS = "train"` and pass a smaller `c_train` to `train_surrogate`.)
 # 4. What happens to the prediction for a temperature outside the training range, e.g. 450 K? Try it with
 #    `model_A.predict_J(curve(1e16, 1e16, 1e-6, 450.0, V))` and explain the result.
 
 
 # %% [markdown]
-# ## 12 Tasks
+# ## 10 Tasks
 # Work in your own copy of the notebook (*File → Save a copy in Drive*). Write the code with the help of
 # **Gemini in Colab** – but check every result against the physics of this notebook: a plausible-looking plot
 # is not yet a correct one. Hand in the notebook with your code, plots and short answers.
