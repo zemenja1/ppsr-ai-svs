@@ -21,11 +21,11 @@
 # 1. Recall the physics of a silicon pn junction and the equations a device simulator solves.
 # 2. Explore a dataset of 500 simulated diodes computed with **COMSOL Multiphysics** (provided by the teacher).
 # 3. Simulate diodes yourself with the open-source simulator **DEVSIM** and check that it agrees with COMSOL.
-# 4. Generate your own training dataset with DEVSIM.
-# 5. Train a **deep neural network (DNN)** that predicts the diode current from the design parameters –
-#    a *surrogate model* that is thousands of times faster than the simulator.
-# 6. Compare networks trained on COMSOL data and on your DEVSIM data, and check whether the network
-#    learned physically sensible behaviour.
+# 4. Generate your own dataset of diodes with DEVSIM.
+# 5. Use a **deep neural network (DNN)** that predicts the diode current from the design parameters –
+#    a *surrogate model* that is thousands of times faster than the simulator. It was trained on the COMSOL
+#    data; the trained weights are loaded from GitHub, and you can repeat the training yourself.
+# 6. Test the network on your DEVSIM diodes and check whether it learned physically sensible behaviour.
 #
 # **This version: you draw the plots yourself.** All simulations and the network training run as in
 # notebook 01, but the plots are not drawn automatically. Wherever a plot belongs, a text cell
@@ -33,8 +33,8 @@
 # copy the code in and run it. (The figures computed in COMSOL are shown as images, as in 01.)
 #
 # **How to work with this notebook:** run the cells from top to bottom (`Shift+Enter`). The whole
-# notebook runs in about 15–20 minutes on the free Colab CPU (most of it is the DEVSIM simulations and the
-# network training); no GPU is needed.
+# notebook runs in about 5–8 minutes on the free Colab CPU (most of it is the DEVSIM simulations); no GPU is
+# needed.
 
 # %% [markdown]
 # ## 1 Physics of the pn junction
@@ -837,7 +837,8 @@ print(pd.DataFrame({"E_g (eV)": EG_VALUES, "V_on DEVSIM (V)": V_on_sim, "V_on fo
 # ## 6 Your own DEVSIM dataset
 #
 # We sample `N_DIODES` new diodes by Latin hypercube sampling in the same parameter ranges and simulate them.
-# This takes a few minutes (about 2–3 s per diode).
+# This takes a few minutes (about 2–3 s per diode). In Section 8 these diodes test the network on data from a
+# second simulator; the same code would also produce a training dataset if you had no COMSOL.
 
 # %%
 N_DIODES = 80
@@ -891,7 +892,12 @@ print(f"{devsim_data.device_id.nunique()} diodes simulated in {time.time() - t0:
 # ### Network
 # A fully connected network with 4 hidden layers of 128 neurons and the SiLU activation, trained with the Adam
 # optimizer on the mean squared error of $y$ (full-batch gradient steps, learning rate decreasing along a
-# cosine curve). We keep the weights with the lowest validation error. Training takes a few minutes on a CPU.
+# cosine curve). We keep the weights with the lowest validation error.
+#
+# Training takes about 4 minutes on a laptop and 10 minutes on the Colab CPU. To save time in class, the notebook
+# **loads the trained weights** of exactly this network from GitHub; they were obtained by running
+# `train_surrogate` below with the same data split and random seed. Set `TRAIN_MODEL_A = True` in the next
+# code cell to repeat the training yourself – the result is the same network.
 
 # %%
 J_SCALE = 1e-8  # A/cm², scale of the asinh target transformation
@@ -986,10 +992,24 @@ def errors(model, df):
 # ### Model A: trained on the COMSOL data
 
 # %%
+TRAIN_MODEL_A = False  # True: train the network yourself (about 4 min on a laptop, 10 min in Colab)
+MODEL_A_URL = "https://raw.githubusercontent.com/zemenja1/ppsr-ai-svs/main/notebooks/models/pn_diode_model_A.pt"
+
 c_train, c_val, c_test = split_by_device(comsol)
 print(f"COMSOL diodes: {c_train.device_id.nunique()} train, {c_val.device_id.nunique()} validation, "
       f"{c_test.device_id.nunique()} test")
-model_A, hist_A = train_surrogate(c_train, c_val)
+if TRAIN_MODEL_A:
+    model_A, hist_A = train_surrogate(c_train, c_val)
+else:
+    import urllib.request
+    path = os.environ.get("PPSR_MODEL_A", MODEL_A_URL)
+    if path.startswith("http"):
+        path, _ = urllib.request.urlretrieve(path, "pn_diode_model_A.pt")
+    saved = torch.load(path)  # the weights and the training history
+    model_A = Surrogate(make_inputs(c_train))
+    model_A.load_state_dict(saved["state_dict"])
+    hist_A = saved["history"].numpy()
+    print("trained weights loaded from", "GitHub" if path == "pn_diode_model_A.pt" else path)
 
 
 # %% [markdown]
@@ -1045,27 +1065,20 @@ pd.Series(errors(model_A, c_test)).to_frame("model A on COMSOL test diodes").sty
 # %% [markdown]
 # ## 8 COMSOL data versus your DEVSIM data
 #
-# Model B has the same architecture, but is trained on your DEVSIM diodes. We evaluate both models on test
-# diodes from **both** simulators.
+# Model A has never seen a DEVSIM diode, so all your diodes from Section 6 can serve as test diodes. We compare
+# its errors on the COMSOL test diodes and on the DEVSIM diodes.
 
 # %%
-s_train, s_val, s_test = split_by_device(devsim_data)
-model_B, hist_B = train_surrogate(s_train, s_val)
-
 table = pd.DataFrame({
-    "A (trained on COMSOL) → COMSOL test": errors(model_A, c_test),
-    "A (trained on COMSOL) → DEVSIM test": errors(model_A, s_test),
-    "B (trained on DEVSIM) → COMSOL test": errors(model_B, c_test),
-    "B (trained on DEVSIM) → DEVSIM test": errors(model_B, s_test),
+    "model A → COMSOL test diodes": errors(model_A, c_test),
+    "model A → your DEVSIM diodes": errors(model_A, devsim_data),
 }).T
 table.style.format("{:.2%}")
 
 # %% [markdown]
 # **Things to notice:**
-# * Model A was trained on many more diodes (350) than model B (~56). How much does the amount of training
-#   data matter?
 # * Both simulators solve the same physical model, so a network trained on one should work on the other.
-#   If the errors across simulators are similar to the errors within one simulator, the difference between
+#   If the error on the DEVSIM diodes is similar to the error on the COMSOL test diodes, the difference between
 #   the simulators is smaller than the error of the network itself.
 
 # %% [markdown]
@@ -1244,8 +1257,8 @@ J_T_dnn = model_A.predict_J(curve(1e16, 1e16, 1e-6, t_fine, 0.4))
 #    0.6 V depends on it much less? (Hint: Section 1 and the plot in Section 4.)
 # 2. Which input parameter range would you extend if you wanted to use the surrogate for power diodes?
 #    What would you have to check in the simulator first?
-# 3. Model B was trained on fewer diodes. Increase `N_DIODES` in Section 6, rerun Sections 6–8 and describe
-#    how the errors change.
+# 3. How much do the errors of model A change when you train it on half of the COMSOL training diodes?
+#    (Set `TRAIN_MODEL_A = True` and pass a smaller `c_train` to `train_surrogate`.)
 # 4. What happens to the prediction for a temperature outside the training range, e.g. 450 K? Try it with
 #    `model_A.predict_J(curve(1e16, 1e16, 1e-6, 450.0, V))` and explain the result.
 
